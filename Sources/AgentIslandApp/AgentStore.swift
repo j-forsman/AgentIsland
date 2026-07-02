@@ -120,7 +120,12 @@ struct RefreshResult: Sendable {
 /// refresh only re-parses files that actually changed. Without this, every 2s tick
 /// re-read and JSON-scanned all ~85 session files and pinned a CPU core.
 actor RefreshEngine {
-    private struct Cached { let mtime: Date; let summary: SessionSummary }
+    // `hasAttention` is cached alongside the summary — it's a function of the
+    // (immutable, mtime-pinned) event content, so a cache hit doesn't need to
+    // re-scan up to 20 events × 8 keywords every 2s just to recompute a value
+    // that can't have changed. Profiling showed this re-scan was the dominant
+    // CPU cost with ~90 tracked sessions.
+    private struct Cached { let mtime: Date; let summary: SessionSummary; let hasAttention: Bool }
 
     private var cache: [String: Cached] = [:]
     private var tick = 0
@@ -185,16 +190,16 @@ actor RefreshEngine {
         let mtime = SessionReaderSupport.modificationDate(for: url)
         if let hit = cache[url.path], hit.mtime == mtime {
             var s = hit.summary
-            let attention = s.events.contains(where: SessionReaderSupport.hasAttention)
-            s.inferredState = SessionReaderSupport.inferredState(lastUpdated: s.lastUpdated, now: now, hasAttention: attention)
-            cache[url.path] = Cached(mtime: mtime, summary: s)
+            s.inferredState = SessionReaderSupport.inferredState(lastUpdated: s.lastUpdated, now: now, hasAttention: hit.hasAttention)
+            cache[url.path] = Cached(mtime: mtime, summary: s, hasAttention: hit.hasAttention)
             return s
         }
         guard let fresh = read(url) else {
             cache[url.path] = nil
             return nil
         }
-        cache[url.path] = Cached(mtime: mtime, summary: fresh)
+        let attention = fresh.events.contains(where: SessionReaderSupport.hasAttention)
+        cache[url.path] = Cached(mtime: mtime, summary: fresh, hasAttention: attention)
         return fresh
     }
 

@@ -116,11 +116,29 @@ final class IslandWindowController {
         window.hasShadow = false
         window.acceptsMouseMovedEvents = true
         startHoverPolling()
+        observeScreenChanges()
     }
 
     func show() {
-        positionOnce()
+        reposition()
         window.orderFrontRegardless()
+    }
+
+    /// Connecting/disconnecting an external display doesn't change *which*
+    /// screen has the notch, but it does change that screen's absolute frame in
+    /// the global coordinate space (macOS renumbers/shifts displays when the
+    /// arrangement changes) — the position computed once at launch goes stale,
+    /// and the island ends up wherever that old frame used to be.
+    private func observeScreenChanges() {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.reposition()
+            }
+        }
     }
 
     /// The window never resizes after this. Resizing it live on hover meant two
@@ -140,7 +158,7 @@ final class IslandWindowController {
         }
     }
 
-    private func positionOnce() {
+    private func reposition() {
         guard let screen = NSScreen.island else { return }
         let frame = screen.frame
         let size = windowSize

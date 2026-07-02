@@ -29,17 +29,24 @@ enum SessionReaderSupport {
         return urls
     }
 
+    /// Splits on the raw newline byte instead of decoding the whole file to a
+    /// `String` and using Swift's grapheme-cluster-aware `Collection.split` —
+    /// that scans every character of the entire file just to throw away
+    /// everything but the last `limit` lines. Profiling showed this was the
+    /// actual CPU cost on large session files; byte-level splitting skips all
+    /// Unicode boundary validation and only decodes the lines actually kept.
     static func tailLines(from url: URL, limit: Int = 1_000) -> [(Int, String)] {
-        guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+        guard let data = try? Data(contentsOf: url) else {
             return []
         }
-        let allLines = content.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        guard !allLines.isEmpty else {
+        let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
+        guard !lines.isEmpty else {
             return []
         }
-        let start = max(0, allLines.count - limit)
-        return allLines[start...].enumerated().map { offset, line in
-            (start + offset + 1, line)
+        let start = max(0, lines.count - limit)
+        return lines[start...].enumerated().compactMap { offset, bytes in
+            guard let line = String(data: bytes, encoding: .utf8) else { return nil }
+            return (start + offset + 1, line)
         }
     }
 
