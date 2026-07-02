@@ -1,0 +1,64 @@
+import XCTest
+@testable import AgentIslandApp
+
+final class UsageReaderTests: XCTestCase {
+    func testClaudeStatsCacheProducesUsageSnapshot() throws {
+        let temp = try makeTempDirectory()
+        let stats = temp.appendingPathComponent("stats-cache.json")
+        try """
+        {
+          "lastComputedDate": "2026-07-01T12:00:00Z",
+          "dailyModelTokens": [
+            {"date": "2026-06-30", "tokensByModel": {"claude-sonnet": 500}},
+            {"date": "2026-07-01", "tokensByModel": {"claude-sonnet": 1500, "claude-haiku": 250}}
+          ],
+          "modelUsage": {
+            "claude-sonnet": {"contextWindow": 200000}
+          }
+        }
+        """.write(to: stats, atomically: true, encoding: .utf8)
+
+        var settings = AgentIslandSettings()
+        settings.claudeRoot = temp.path
+        settings.codexEnabled = false
+
+        let now = ISO8601DateFormatter().date(from: "2026-07-01T15:00:00Z")!
+        let snapshots = UsageReader().snapshots(settings: settings, sessions: [], now: now)
+
+        XCTAssertEqual(snapshots.count, 1)
+        XCTAssertEqual(snapshots[0].agent, .claude)
+        XCTAssertEqual(snapshots[0].usedTokens, 1750)          // today's tokens
+        XCTAssertEqual(snapshots[0].secondaryUsedTokens, 2250) // 7-day total
+        XCTAssertNil(snapshots[0].limitTokens)                 // no fabricated limit
+        XCTAssertNil(snapshots[0].progress)                    // → no fake percentage
+        XCTAssertEqual(snapshots[0].resetText, "today")
+    }
+
+    func testCodexRateLimitsProduceUsageSnapshot() throws {
+        let temp = try makeTempDirectory()
+        let sessions = temp.appendingPathComponent("sessions/2026/07/01", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let file = sessions.appendingPathComponent("rollout-test.jsonl")
+        try """
+        {"type":"agent_reasoning","payload":{"rate_limits":{"plan_type":"plus","primary":{"used_percent":66.0,"window_minutes":300,"resets_at":1782929425},"secondary":{"used_percent":57.0,"window_minutes":10080,"resets_at":1783404818}}}}
+        """.write(to: file, atomically: true, encoding: .utf8)
+
+        var settings = AgentIslandSettings()
+        settings.codexRoot = temp.path
+        settings.claudeEnabled = false
+
+        let snapshots = UsageReader().snapshots(settings: settings, sessions: [], now: Date())
+
+        XCTAssertEqual(snapshots.count, 1)
+        XCTAssertEqual(snapshots[0].agent, .codex)
+        XCTAssertEqual(snapshots[0].usedTokens, 66)
+        XCTAssertEqual(snapshots[0].limitTokens, 100)
+        XCTAssertEqual(snapshots[0].secondaryUsedTokens, 57)
+    }
+
+    private func makeTempDirectory() throws -> URL {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+}

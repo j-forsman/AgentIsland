@@ -1,0 +1,13 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Xcode
+xcuserdata/
+*.xcodeproj
+
+# macOS
+.DS_Store
+
+# Claude Code local (personal overrides, not for version control)
+.claude/settings.local.json
