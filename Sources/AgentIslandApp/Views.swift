@@ -4,8 +4,6 @@ import SwiftUI
 // MARK: - Design tokens
 
 enum Theme {
-    static let panelTop = Color(red: 0.055, green: 0.060, blue: 0.075)
-    static let panelBottom = Color(red: 0.020, green: 0.022, blue: 0.030)
     static let hairline = Color.white.opacity(0.09)
     static let cardFill = Color.white.opacity(0.05)
     static let cardStroke = Color.white.opacity(0.07)
@@ -13,7 +11,9 @@ enum Theme {
     static func brand(_ agent: AgentKind) -> Color {
         switch agent {
         case .claude: Color(red: 0.90, green: 0.49, blue: 0.36) // clay coral
-        case .codex: Color(red: 0.36, green: 0.83, blue: 0.80)  // mint teal
+        // Brighter highlight tone from the real icon, not its shadowed area — the
+        // darker sample was accurate to the icon but read dim/muddy as a bar color.
+        case .codex: Color(red: 0.67, green: 0.60, blue: 0.97)
         }
     }
 
@@ -94,9 +94,23 @@ extension NSScreen {
 enum IslandMetrics {
     static let compactSide: CGFloat = 96   // content width on each side of the notch
 
+    // NotchShape insets its vertical walls by `topRadius` on each side (that's
+    // what lets the top shoulders recede into the notch), so a *bigger* top
+    // radius makes the shape visibly narrower even at an identical frame width.
+    // Centralized here so the width compensation below and the shape itself
+    // (see IslandRootView) can't quietly drift out of sync again.
+    static let compactTopRadius: CGFloat = 8
+    static let expandedTopRadius: CGFloat = 14
+
     static var notch: CGSize { (NSScreen.island ?? NSScreen.main)?.islandNotchSize ?? CGSize(width: 200, height: 32) }
     static var compact: CGSize { CGSize(width: notch.width + compactSide * 2, height: notch.height) }
-    static let expanded = CGSize(width: 400, height: 210)
+    // Compensated so the *visible* shape is the same width as the collapsed
+    // pill, not just the frame — matching frame widths alone still left the
+    // expanded panel looking about 12pt narrower, because its bigger top
+    // radius (14 vs 8) ate further into each side wall.
+    static var expanded: CGSize {
+        CGSize(width: compact.width - 2 * compactTopRadius + 2 * expandedTopRadius, height: 210)
+    }
 }
 
 /// The island surface: flat top flush to the screen edge with concave fillets on
@@ -143,7 +157,10 @@ struct IslandRootView: View {
     @State private var isExpanded = false
 
     var body: some View {
-        let shape = NotchShape(topRadius: isExpanded ? 14 : 8, bottomRadius: isExpanded ? 24 : 13)
+        let shape = NotchShape(
+            topRadius: isExpanded ? IslandMetrics.expandedTopRadius : IslandMetrics.compactTopRadius,
+            bottomRadius: isExpanded ? 24 : 13
+        )
 
         IslandContentView(isExpanded: isExpanded, compact: false)
             .environmentObject(store)
@@ -152,9 +169,11 @@ struct IslandRootView: View {
                 height: isExpanded ? IslandMetrics.expanded.height : IslandMetrics.compact.height
             )
             .background {
-                // Solid fill, no material/translucency — a frosted-glass background
-                // let the desktop wallpaper bleed through and wash out the UI.
-                shape.fill(isExpanded ? AnyShapeStyle(Theme.panelBottom) : AnyShapeStyle(Color.black))
+                // Solid black in both states — a frosted-glass background let the
+                // desktop wallpaper bleed through, and a navy-tinted fill (the old
+                // expanded color) read as visibly grey next to the pure-black idle
+                // pill, breaking the illusion of one integrated notch.
+                shape.fill(Color.black)
             }
             .overlay {
                 shape.stroke(
@@ -169,7 +188,11 @@ struct IslandRootView: View {
             // No blurred shadow — against a saturated desktop background a soft
             // black blur reads as a translucent "glass" halo. The stroke above
             // gives the shape edge definition instead.
-            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isExpanded)
+            // Matches IslandWindowController.transitionDuration and its easeOut curve
+            // exactly — the window frame and this content used to animate on two
+            // independent clocks (spring vs. plain resize), which is what let bare
+            // desktop show through the transparent window mid-transition.
+            .animation(.easeOut(duration: 0.28), value: isExpanded)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .onReceive(NotificationCenter.default.publisher(for: .agentIslandExpansionChanged)) { note in
                 if let expanded = note.object as? Bool { isExpanded = expanded }
@@ -620,7 +643,9 @@ struct LimitBarRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                // .secondary read as dim/unclear against the dark card — same fix
+                // already applied to the tab bar labels.
+                Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
                 Spacer()
                 Text(value)
                     .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
@@ -929,9 +954,12 @@ struct GlassIconButtonStyle: ButtonStyle {
 struct AppBackdrop: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Theme.panelTop, Theme.panelBottom], startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [Color.orange.opacity(0.06), .clear], center: .topLeading, startRadius: 5, endRadius: 320)
-            RadialGradient(colors: [Color.teal.opacity(0.06), .clear], center: .topTrailing, startRadius: 5, endRadius: 320)
+            // True black, matching the collapsed pill exactly — the old navy-tinted
+            // gradient read as visibly grey next to the idle state's pure black,
+            // breaking the "one integrated notch" illusion.
+            Color.black
+            RadialGradient(colors: [Theme.brand(.claude).opacity(0.05), .clear], center: .topLeading, startRadius: 5, endRadius: 320)
+            RadialGradient(colors: [Theme.brand(.codex).opacity(0.05), .clear], center: .topTrailing, startRadius: 5, endRadius: 320)
         }
     }
 }

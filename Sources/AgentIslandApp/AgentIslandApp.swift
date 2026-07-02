@@ -52,13 +52,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// A hosting view that only accepts clicks/hover inside the currently "live"
+/// region. The window is permanently sized to the expanded panel's bounds (see
+/// below for why), so most of it is empty transparent space whenever the island
+/// is actually showing just the small collapsed pill — without this override,
+/// that invisible leftover area would still swallow clicks meant for whatever's
+/// underneath it (the real menu bar, other windows, the desktop).
+private final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+    var isPointInteractive: ((NSPoint) -> Bool)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let isPointInteractive else { return super.hitTest(point) }
+        let windowPoint = convert(point, to: nil)
+        guard let screenPoint = window?.convertPoint(toScreen: windowPoint) else {
+            return super.hitTest(point)
+        }
+        return isPointInteractive(screenPoint) ? super.hitTest(point) : nil
+    }
+}
+
 @MainActor
 final class IslandWindowController {
     private let window: NSPanel
-    // Window sizes derive from the notch metrics (+ margin for the bottom curve/shadow).
-    private var collapsedSize: NSSize { NSSize(width: IslandMetrics.compact.width, height: IslandMetrics.compact.height + 8) }
-    private var expandedSize: NSSize { NSSize(width: IslandMetrics.expanded.width + 20, height: IslandMetrics.expanded.height + 20) }
-    /// Visible collapsed island (the notch-wrapping content) — the hover hit area.
+    // The window is one fixed size for its whole lifetime — see setExpanded's
+    // comment for why. +20 gives slack for the shape's shadow/stroke to bleed
+    // past the exact content frame without being clipped.
+    private var windowSize: NSSize { NSSize(width: IslandMetrics.expanded.width + 20, height: IslandMetrics.expanded.height + 20) }
+    /// Visible collapsed island (the notch-wrapping content) — the hover/click hit area.
     private var collapsedContent: NSSize { IslandMetrics.compact }
     private var collapseWorkItem: DispatchWorkItem?
     private var trackingTimer: Timer?
@@ -68,14 +88,18 @@ final class IslandWindowController {
         let content = IslandRootView()
             .environmentObject(store ?? AgentStore())
 
-        let initialSize = NSSize(width: IslandMetrics.compact.width, height: IslandMetrics.compact.height + 8)
         window = NSPanel(
-            contentRect: NSRect(origin: .zero, size: initialSize),
+            contentRect: NSRect(origin: .zero, size: .zero),
             styleMask: [.nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.contentView = NSHostingView(rootView: content)
+        let hostingView = ClickThroughHostingView(rootView: content)
+        hostingView.isPointInteractive = { [weak self] screenPoint in
+            guard let self else { return true }
+            return self.isExpanded || self.collapsedHitFrame().insetBy(dx: -6, dy: -3).contains(screenPoint)
+        }
+        window.contentView = hostingView
         window.isFloatingPanel = true
         window.level = .statusBar
         window.animationBehavior = .none
@@ -95,10 +119,18 @@ final class IslandWindowController {
     }
 
     func show() {
-        positionNearTop()
+        positionOnce()
         window.orderFrontRegardless()
     }
 
+    /// The window never resizes after this. Resizing it live on hover meant two
+    /// independent, unsynchronized animation systems were both driving the visual
+    /// size at once — AppKit's window-frame animation and SwiftUI's own frame/shape
+    /// animation — so at almost any instant mid-transition they could disagree, and
+    /// since the window is transparent, bare desktop showed through that gap. Now
+    /// the window is always the expanded size; only SwiftUI's `.frame()` +
+    /// `.clipShape()` + `.animation()` (see IslandRootView) ever changes visually,
+    /// so there is only one clock and nothing to fall out of sync with.
     func setExpanded(_ expanded: Bool) {
         guard isExpanded != expanded else { return }
         isExpanded = expanded
@@ -106,19 +138,12 @@ final class IslandWindowController {
         if !expanded {
             cancelPendingCollapse()
         }
-        let size = expanded ? expandedSize : collapsedSize
-        guard let screen = NSScreen.island else { return }
-        let frame = screen.frame
-        let x = frame.midX - size.width / 2
-        let y = frame.maxY - size.height           // flush to the top edge
-        let nextFrame = NSRect(x: x, y: y, width: size.width, height: size.height)
-        window.animator().setFrame(nextFrame, display: true)
     }
 
-    private func positionNearTop() {
+    private func positionOnce() {
         guard let screen = NSScreen.island else { return }
         let frame = screen.frame
-        let size = collapsedSize
+        let size = windowSize
         let x = frame.midX - size.width / 2
         let y = frame.maxY - size.height           // flush to the top edge
         window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
