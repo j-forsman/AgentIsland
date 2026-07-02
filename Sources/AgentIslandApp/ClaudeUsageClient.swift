@@ -58,15 +58,15 @@ actor ClaudeUsageClient {
     // MARK: - Token
 
     private func validAccessToken() async -> String? {
-        guard let (blob, oauth) = readKeychain() else { return nil }
+        guard let (_, oauth, _) = readKeychain() else { return nil }
         let expiresAt = (oauth["expiresAt"] as? Double) ?? Double(JSONHelpers.intValue(oauth["expiresAt"]) ?? 0)
         let stillValid = expiresAt / 1000 > Date().timeIntervalSince1970 + 60
         if stillValid, let token = oauth["accessToken"] as? String { return token }
         guard let refreshToken = oauth["refreshToken"] as? String else { return oauth["accessToken"] as? String }
-        return await refresh(refreshToken: refreshToken, blob: blob)
+        return await refresh(refreshToken: refreshToken)
     }
 
-    private func refresh(refreshToken: String, blob: [String: Any]) async -> String? {
+    private func refresh(refreshToken: String) async -> String? {
         var request = URLRequest(url: Self.refreshURL, timeoutInterval: 12)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -82,43 +82,71 @@ actor ClaudeUsageClient {
               let accessToken = json["access_token"] as? String else {
             return nil
         }
-        writeKeychain(blob: blob, json: json, accessToken: accessToken)
+        let expiresIn = (json["expires_in"] as? Double) ?? Double(JSONHelpers.intValue(json["expires_in"]) ?? 3600)
+        let newExpiresAt = (Date().timeIntervalSince1970 + expiresIn) * 1000
+
+        // Claude Code's own process reads/writes this same Keychain item with no
+        // lock between the two. Re-reading right here (instead of reusing the blob
+        // captured before this network round-trip) shrinks that race window to a
+        // few local calls, and skipping the write when something newer already
+        // landed avoids clobbering a token Claude Code refreshed in the meantime.
+        // This narrows the race; Keychain has no true cross-process compare-and-swap
+        // for generic passwords, so it can't be closed completely.
+        guard let (freshBlob, freshOauth, account) = readKeychain() else { return accessToken }
+        let currentExpiresAt = (freshOauth["expiresAt"] as? Double) ?? Double(JSONHelpers.intValue(freshOauth["expiresAt"]) ?? 0)
+        if currentExpiresAt > newExpiresAt, let newerToken = freshOauth["accessToken"] as? String {
+            return newerToken
+        }
+        writeKeychain(blob: freshBlob, json: json, accessToken: accessToken, expiresAt: newExpiresAt, account: account)
         return accessToken
     }
 
     // MARK: - Keychain
 
-    private func readKeychain() -> (blob: [String: Any], oauth: [String: Any])? {
+    private func readKeychain() -> (blob: [String: Any], oauth: [String: Any], account: String?)? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.keychainService,
             kSecReturnData as String: true,
+            kSecReturnAttributes as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess,
+              let result = item as? [String: Any],
+              let data = result[kSecValueData as String] as? Data,
               let blob = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let oauth = blob["claudeAiOauth"] as? [String: Any] else {
+            if status != errSecSuccess {
+                debugPrint("AgentIsland: readKeychain failed, status \(status)")
+            }
             return nil
         }
-        return (blob, oauth)
+        return (blob, oauth, result[kSecAttrAccount as String] as? String)
     }
 
     /// Persist the refreshed token so Claude Code keeps a valid session too.
-    private func writeKeychain(blob: [String: Any], json: [String: Any], accessToken: String) {
+    private func writeKeychain(blob: [String: Any], json: [String: Any], accessToken: String, expiresAt: Double, account: String?) {
         var blob = blob
         var oauth = (blob["claudeAiOauth"] as? [String: Any]) ?? [:]
         oauth["accessToken"] = accessToken
         if let newRefresh = json["refresh_token"] as? String { oauth["refreshToken"] = newRefresh }
-        let expiresIn = (json["expires_in"] as? Double) ?? Double(JSONHelpers.intValue(json["expires_in"]) ?? 3600)
-        oauth["expiresAt"] = (Date().timeIntervalSince1970 + expiresIn) * 1000
+        oauth["expiresAt"] = expiresAt
         blob["claudeAiOauth"] = oauth
         guard let data = try? JSONSerialization.data(withJSONObject: blob) else { return }
-        SecItemUpdate(
-            [kSecClass as String: kSecClassGenericPassword,
-             kSecAttrService as String: Self.keychainService] as CFDictionary,
-            [kSecValueData as String: data] as CFDictionary
-        )
+
+        // Scoped by account (when known) so this can only ever touch the exact
+        // item just read, not any other item that happens to share the service name.
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService
+        ]
+        if let account { query[kSecAttrAccount as String] = account }
+
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status != errSecSuccess {
+            debugPrint("AgentIsland: failed to write refreshed Claude token back to Keychain (status \(status)) — Claude Code's own copy may now be stale")
+        }
     }
 }
