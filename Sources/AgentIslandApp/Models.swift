@@ -113,6 +113,7 @@ struct UsageSnapshot: Identifiable, Hashable, Sendable {
     let secondaryUsedTokens: Int?
     let secondaryLabel: String?
     let resetText: String?
+    var secondaryResetText: String? = nil
     let sourceText: String
     let updatedAt: Date?
 

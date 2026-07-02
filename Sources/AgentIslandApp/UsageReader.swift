@@ -30,6 +30,7 @@ final class UsageReader {
             secondaryUsedTokens: Int(live.weeklyPercent.rounded()),
             secondaryLabel: "weekly",
             resetText: Self.resetText(live.fiveHourResetsAt, now: now, window: 300),
+            secondaryResetText: Self.resetText(live.weeklyResetsAt, now: now, window: 10_080),
             sourceText: "plan usage",
             updatedAt: now
         )
@@ -80,6 +81,7 @@ final class UsageReader {
                 secondaryUsedTokens: Int(rateLimit.secondaryUsedPercent.rounded()),
                 secondaryLabel: "weekly",
                 resetText: Self.resetText(rateLimit.primaryResetsAt, now: now, window: rateLimit.primaryWindowMinutes),
+                secondaryResetText: Self.resetText(rateLimit.secondaryResetsAt, now: now, window: 10_080),
                 sourceText: rateLimit.planType,
                 updatedAt: rateLimit.updatedAt
             )
@@ -132,6 +134,7 @@ final class UsageReader {
                         secondaryUsedPercent: secondary.flatMap { doublePercent($0["used_percent"]) } ?? 0,
                         primaryWindowMinutes: JSONHelpers.intValue(primary["window_minutes"]) ?? 300,
                         primaryResetsAt: epochDate(primary["resets_at"]),
+                        secondaryResetsAt: secondary.flatMap { epochDate($0["resets_at"]) },
                         planType: JSONHelpers.stringValue(rateLimits["plan_type"]) ?? "plan",
                         updatedAt: JSONHelpers.dateValue(object["timestamp"]) ?? SessionReaderSupport.modificationDate(for: file)
                     )
@@ -153,14 +156,18 @@ final class UsageReader {
         return Date(timeIntervalSince1970: seconds)
     }
 
-    /// Live countdown to the window reset, e.g. "resets in 2h 14m".
+    /// Live countdown to the window reset, e.g. "resets in 2h 14m" or, for windows
+    /// spanning more than a day (weekly), "resets in 2d 4h".
     static func resetText(_ resetsAt: Date?, now: Date, window: Int) -> String {
         guard let resetsAt else { return "\(max(1, window / 60))h window" }
         let remaining = resetsAt.timeIntervalSince(now)
         guard remaining > 0 else { return "resetting…" }
-        let hours = Int(remaining) / 3600
+        let totalHours = Int(remaining) / 3600
         let minutes = (Int(remaining) % 3600) / 60
-        return hours > 0 ? "resets in \(hours)h \(minutes)m" : "resets in \(minutes)m"
+        if totalHours >= 24 {
+            return "resets in \(totalHours / 24)d \(totalHours % 24)h"
+        }
+        return totalHours > 0 ? "resets in \(totalHours)h \(minutes)m" : "resets in \(minutes)m"
     }
 
     private func sessionFallback(agent: AgentKind, sessions: [SessionSummary], source: String) -> UsageSnapshot {
@@ -199,6 +206,7 @@ private struct CodexRateLimitSnapshot {
     let secondaryUsedPercent: Double
     let primaryWindowMinutes: Int
     let primaryResetsAt: Date?
+    let secondaryResetsAt: Date?
     let planType: String
     let updatedAt: Date
 }

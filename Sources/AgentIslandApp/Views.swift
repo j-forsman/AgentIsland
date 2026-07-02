@@ -96,7 +96,7 @@ enum IslandMetrics {
 
     static var notch: CGSize { (NSScreen.island ?? NSScreen.main)?.islandNotchSize ?? CGSize(width: 200, height: 32) }
     static var compact: CGSize { CGSize(width: notch.width + compactSide * 2, height: notch.height) }
-    static let expanded = CGSize(width: 460, height: 348)
+    static let expanded = CGSize(width: 400, height: 210)
 }
 
 /// The island surface: flat top flush to the screen edge with concave fillets on
@@ -191,7 +191,7 @@ struct IslandContentView: View {
 
     var body: some View {
         if isExpanded {
-            VStack(spacing: 14) {
+            VStack(spacing: 10) {
                 ExpandedHeader()
                 SegmentedTabBar(selection: $selectedTab)
 
@@ -206,9 +206,13 @@ struct IslandContentView: View {
                 .transition(.opacity)
             }
             .animation(.easeInOut(duration: 0.18), value: selectedTab)
+            // Extra clearance beyond the plain outer margin: the NotchShape's top
+            // corners recede inward (topRadius 14) to melt into the notch, so
+            // content sitting right at a 12px inset was getting clipped by that
+            // curve. 16/18 keeps the header clear of it.
             .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 14)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
             .background(AppBackdrop())
             .foregroundStyle(.white)
         } else {
@@ -222,36 +226,32 @@ struct ExpandedHeader: View {
     @EnvironmentObject private var store: AgentStore
 
     var body: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 8) {
             ZStack {
                 Circle().fill(
                     LinearGradient(colors: [.orange.opacity(0.35), .teal.opacity(0.30)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
                 Image(systemName: "sparkles")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 24, height: 24)
             .overlay(Circle().stroke(.white.opacity(0.15), lineWidth: 1))
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("AgentIsland")
-                    .font(.headline.weight(.semibold))
-                HStack(spacing: 6) {
-                    StatDot(color: .green, count: store.activeSessionCount, label: "active")
-                    Text("·").foregroundStyle(.tertiary)
-                    Text("\(store.sessions.count) sessions").foregroundStyle(.secondary)
-                    Text("·").foregroundStyle(.tertiary)
-                    Text("\(store.servers.count) servers").foregroundStyle(.secondary)
-                }
-                .font(.caption2)
+            // No "AgentIsland" title — it sat in the notch shoulder's clip zone
+            // and there's nowhere in a 400pt-wide panel it reads as necessary.
+            HStack(spacing: 4) {
+                StatDot(color: .green, count: store.activeSessionCount, label: "active")
+                Text("·").foregroundStyle(.tertiary)
+                Text("\(store.sessions.count) sessions").foregroundStyle(.secondary)
             }
+            .font(.system(size: 10.5, weight: .medium))
             Spacer()
             Button { store.refresh() } label: {
                 Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(GlassIconButtonStyle())
+            .buttonStyle(GlassIconButtonStyle(size: 22))
             .help("Refresh")
         }
     }
@@ -262,9 +262,9 @@ struct StatDot: View {
     let count: Int
     let label: String
     var body: some View {
-        HStack(spacing: 4) {
-            Circle().fill(count > 0 ? color : .secondary).frame(width: 6, height: 6)
-                .shadow(color: count > 0 ? color.opacity(0.8) : .clear, radius: 3)
+        HStack(spacing: 3) {
+            Circle().fill(count > 0 ? color : .secondary).frame(width: 5, height: 5)
+                .shadow(color: count > 0 ? color.opacity(0.8) : .clear, radius: 2)
             Text("\(count) \(label)").foregroundStyle(count > 0 ? .primary : .secondary)
         }
     }
@@ -277,26 +277,26 @@ struct SegmentedTabBar: View {
     @Namespace private var ns
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(IslandTab.allCases) { tab in
                 let isOn = tab == selection
                 Button {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { selection = tab }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: tab.symbolName).font(.system(size: 11, weight: .semibold))
-                        Text(tab.title).font(.caption.weight(.semibold))
+                    HStack(spacing: 3) {
+                        Image(systemName: tab.symbolName).font(.system(size: 9, weight: .semibold))
+                        Text(tab.title).font(.system(size: 9.5, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 4)
                     // .secondary read as nearly invisible against the dark backdrop —
                     // a fixed white opacity keeps inactive tabs legible everywhere.
                     .foregroundStyle(isOn ? .white : .white.opacity(0.55))
                     .background {
                         if isOn {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(.white.opacity(0.12))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(.white.opacity(0.10), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.white.opacity(0.10), lineWidth: 1))
                                 .matchedGeometryEffect(id: "tab", in: ns)
                         }
                     }
@@ -305,9 +305,9 @@ struct SegmentedTabBar: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(4)
-        .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+        .padding(3)
+        .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -537,23 +537,10 @@ struct UsageView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    ForEach(store.usage) { UsageHeroCard(snapshot: $0) }
-                }
-                .frame(maxWidth: .infinity)
-
-                if !store.sessions.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("SESSION CONTEXT")
-                            .font(.system(size: 10, weight: .bold)).tracking(1.2)
-                            .foregroundStyle(.secondary)
-                        ForEach(store.sessions.prefix(5)) { SessionLimitRow(session: $0) }
-                    }
-                    .padding(12)
-                    .glassCard()
-                }
+            HStack(spacing: 8) {
+                ForEach(store.usage) { UsageHeroCard(snapshot: $0) }
             }
+            .frame(maxWidth: .infinity)
             .padding(.bottom, 4)
         }
         .scrollIndicators(.hidden)
@@ -564,126 +551,87 @@ struct UsageHeroCard: View {
     let snapshot: UsageSnapshot
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                HStack(spacing: 6) {
-                    AgentMark(agent: snapshot.agent)
-                        .frame(width: 13, height: 13)
-                        .foregroundStyle(snapshot.agent.brand)
-                    Text(snapshot.agent.displayName)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(snapshot.agent.brand)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                AgentMark(agent: snapshot.agent)
+                    .frame(width: 11, height: 11)
+                    .foregroundStyle(snapshot.agent.brand)
+                Text(snapshot.agent.displayName)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(snapshot.agent.brand)
                 Spacer()
                 Text(snapshot.sourceText)
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.system(size: 7.5, weight: .medium))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
 
-            UsageRing(progress: snapshot.progress, tint: Severity.tint(snapshot.progress, base: snapshot.agent.brand), center: mainValue)
+            LimitBarRow(label: "5h limit", value: primaryValue, progress: snapshot.progress,
+                        tint: snapshot.agent.brand, resetText: snapshot.resetText)
 
-            VStack(spacing: 3) {
-                Text(snapshot.title)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    Image(systemName: "clock").font(.system(size: 8))
-                    Text(snapshot.resetText ?? "Live local").lineLimit(1)
-                }
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
+            if let weeklyProgress {
+                LimitBarRow(label: "Weekly", value: "\(Int((weeklyProgress * 100).rounded()))%", progress: weeklyProgress,
+                            tint: snapshot.agent.brand, resetText: snapshot.secondaryResetText)
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Theme.cardFill)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(RadialGradient(colors: [snapshot.agent.brand.opacity(0.14), .clear],
-                                             center: .top, startRadius: 2, endRadius: 130))
+                                             center: .top, startRadius: 2, endRadius: 110))
                 }
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.cardStroke, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.cardStroke, lineWidth: 1)
         }
+        // If content ever needs more room than the card has, clip to the card's own
+        // rounded shape instead of overflowing into whatever sits beside it.
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    private var mainValue: String {
-        guard let used = snapshot.usedTokens else { return "N/A" }
+    private var primaryValue: String {
         if let progress = snapshot.progress { return "\(Int((progress * 100).rounded()))%" }
+        guard let used = snapshot.usedTokens else { return "N/A" }
         return AgentFormat.short(used)
     }
+
+    /// Only a real percentage (live plan/rate-limit data) renders a weekly bar —
+    /// the local-fallback paths store unrelated counts in the same field.
+    private var weeklyProgress: Double? {
+        guard snapshot.secondaryLabel == "weekly", let used = snapshot.secondaryUsedTokens else { return nil }
+        return Double(used) / 100
+    }
 }
 
-/// Animated gradient ring gauge with a value in the middle.
-struct UsageRing: View {
+/// One compact limit row: label + value on top, a thin meter bar, reset text below.
+struct LimitBarRow: View {
+    let label: String
+    let value: String
     let progress: Double?
     let tint: Color
-    let center: String
+    let resetText: String?
 
-    private var value: Double { min(1, max(0, progress ?? 0)) }
+    private var barTint: Color { Severity.tint(progress, base: tint) }
 
     var body: some View {
-        ZStack {
-            Circle().stroke(.white.opacity(0.08), lineWidth: 9)
-            Circle()
-                .trim(from: 0, to: progress == nil ? 0 : max(0.01, value))
-                .stroke(
-                    AngularGradient(colors: [tint.opacity(0.5), tint], center: .center, startAngle: .degrees(-90), endAngle: .degrees(270)),
-                    style: StrokeStyle(lineWidth: 9, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .shadow(color: tint.opacity(0.5), radius: 5)
-                .animation(.spring(response: 0.6, dampingFraction: 0.9), value: value)
-            VStack(spacing: 0) {
-                Text(center)
-                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Text(value)
+                    .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(barTint)
                     .contentTransition(.numericText())
-                    .foregroundStyle(.white)
-                if progress != nil {
-                    Text("used").font(.system(size: 8, weight: .medium)).foregroundStyle(.tertiary)
-                }
+            }
+            MeterBar(progress: progress ?? 0, tint: barTint).frame(height: 4)
+            if let resetText {
+                Text(resetText).font(.system(size: 8)).foregroundStyle(.tertiary).lineLimit(1)
             }
         }
-        .frame(width: 96, height: 96)
-    }
-}
-
-struct SessionLimitRow: View {
-    let session: SessionSummary
-
-    var body: some View {
-        HStack(spacing: 10) {
-            AgentBadge(agent: session.agent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(session.projectName).font(.caption.weight(.semibold)).lineLimit(1)
-                Text(session.modelName ?? "Unknown model")
-                    .font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(limitText).font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
-                MeterBar(progress: progress, tint: Severity.tint(progress, base: session.agent.brand)).frame(width: 90)
-            }
-        }
-    }
-
-    private var limitText: String {
-        guard let tokens = session.tokenCount else {
-            if let context = session.contextWindow { return "0 / \(AgentFormat.short(context))" }
-            return "—"
-        }
-        if let context = session.contextWindow { return "\(AgentFormat.short(tokens)) / \(AgentFormat.short(context))" }
-        return "\(AgentFormat.short(tokens)) tok"
-    }
-
-    private var progress: Double {
-        guard let tokens = session.tokenCount, let context = session.contextWindow, context > 0 else { return 0 }
-        return min(1, Double(tokens) / Double(context))
     }
 }
 
@@ -964,9 +912,12 @@ struct SettingsView: View {
 // MARK: - Shared styles
 
 struct GlassIconButtonStyle: ButtonStyle {
+    var size: CGFloat = 30
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(width: 30, height: 30)
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .frame(width: size, height: size)
             .foregroundStyle(.white.opacity(0.9))
             .background(.white.opacity(configuration.isPressed ? 0.20 : 0.09), in: Circle())
             .overlay(Circle().stroke(.white.opacity(0.08), lineWidth: 1))

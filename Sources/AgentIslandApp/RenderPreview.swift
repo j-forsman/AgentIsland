@@ -12,25 +12,29 @@ enum RenderPreview {
             agent: .claude, title: "5h limit",
             usedTokens: 16, limitTokens: 100,
             secondaryUsedTokens: 2, secondaryLabel: "weekly",
-            resetText: "resets in 4h 12m", sourceText: "plan usage", updatedAt: nil
+            resetText: "resets in 4h 12m", secondaryResetText: "resets in 2d 6h",
+            sourceText: "plan usage", updatedAt: nil
         )
         let claudeCritical = UsageSnapshot(
             agent: .claude, title: "5h limit",
             usedTokens: 97, limitTokens: 100,
             secondaryUsedTokens: 71, secondaryLabel: "weekly",
-            resetText: "resets in 41m", sourceText: "plan usage", updatedAt: nil
+            resetText: "resets in 41m", secondaryResetText: "resets in 1d 3h",
+            sourceText: "plan usage", updatedAt: nil
         )
         let codexFull = UsageSnapshot(
             agent: .codex, title: "5h limit",
             usedTokens: 100, limitTokens: 100,
             secondaryUsedTokens: 63, secondaryLabel: "weekly",
-            resetText: "resets in 2h 14m", sourceText: "plus", updatedAt: nil
+            resetText: "resets in 2h 14m", secondaryResetText: "resets in 3d 1h",
+            sourceText: "plus", updatedAt: nil
         )
         let codexWarn = UsageSnapshot(
             agent: .codex, title: "5h limit",
             usedTokens: 84, limitTokens: 100,
             secondaryUsedTokens: 61, secondaryLabel: "weekly",
-            resetText: "resets in 3h 40m", sourceText: "plus", updatedAt: nil
+            resetText: "resets in 3h 40m", secondaryResetText: "resets in 3d 4h",
+            sourceText: "plus", updatedAt: nil
         )
 
         save(compactIsland(claude: claudeNormal, codex: codexWarn), "compact_normal.png", dir)
@@ -76,12 +80,12 @@ enum RenderPreview {
         [
             SessionSummary(
                 id: "1", agent: .claude, projectName: "AzureCostHistory", sourcePath: "", lastUpdated: Date(),
-                inferredState: .active, lastActivityText: "Ran Edit", modelName: "claude-sonnet-5",
+                inferredState: .attention, lastActivityText: "Ran Edit", modelName: "claude-sonnet-5",
                 contextWindow: 200_000, tokenCount: 62_000, eventCounts: [:], events: []
             ),
             SessionSummary(
-                id: "2", agent: .codex, projectName: "dev", sourcePath: "", lastUpdated: Date().addingTimeInterval(-600),
-                inferredState: .idle, lastActivityText: "Ran Read", modelName: "gpt-5-codex",
+                id: "2", agent: .codex, projectName: "dev", sourcePath: "", lastUpdated: Date().addingTimeInterval(-30),
+                inferredState: .active, lastActivityText: "Ran Read", modelName: "gpt-5-codex",
                 contextWindow: 400_000, tokenCount: 180_000, eventCounts: [:], events: []
             )
         ]
@@ -108,13 +112,17 @@ enum RenderPreview {
     /// SwiftUI layout pass) by having the view draw itself into a bitmap — this
     /// needs no screen-recording permission since it's self-capture, not WindowServer.
     @MainActor static func runLive(dir: String) {
+        // Matches the exact values from the user's real screenshot that showed
+        // clipping at 320pt wide — reproduce it precisely, don't guess.
         let store = AgentStore(previewUsage: [
-            UsageSnapshot(agent: .claude, title: "5h limit", usedTokens: 16, limitTokens: 100,
-                          secondaryUsedTokens: 2, secondaryLabel: "weekly",
-                          resetText: "resets in 4h 12m", sourceText: "plan usage", updatedAt: nil),
-            UsageSnapshot(agent: .codex, title: "5h limit", usedTokens: 84, limitTokens: 100,
-                          secondaryUsedTokens: 61, secondaryLabel: "weekly",
-                          resetText: "resets in 3h 40m", sourceText: "plus", updatedAt: nil)
+            UsageSnapshot(agent: .claude, title: "5h limit", usedTokens: 76, limitTokens: 100,
+                          secondaryUsedTokens: 7, secondaryLabel: "weekly",
+                          resetText: "resets in 3h 8m", secondaryResetText: "resets in 2d 5h",
+                          sourceText: "plan usage", updatedAt: nil),
+            UsageSnapshot(agent: .codex, title: "5h limit", usedTokens: 28, limitTokens: 100,
+                          secondaryUsedTokens: 67, secondaryLabel: "weekly",
+                          resetText: "resets in 3h 52m", secondaryResetText: "resets in 4d 22h",
+                          sourceText: "plus", updatedAt: nil)
         ], previewSessions: mockSessions())
 
         let content = IslandRootView().environmentObject(store)
