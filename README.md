@@ -6,8 +6,20 @@ on Claude Code and Codex usage limits and sessions.
 ## Run
 
 ```sh
-swift run AgentIsland
+./run-signed.sh
 ```
+
+Builds and launches AgentIsland signed with a real Apple Development identity
+instead of `swift build`'s default ad-hoc signature. Since AgentIsland reads
+and writes the "Claude Code-credentials" Keychain item, macOS needs a *stable*
+app identity to remember an "Always Allow" grant for it — an ad-hoc signature's
+identifier changes on every rebuild, so without this you'd get a Keychain
+password prompt on every single launch. Edit the identity hash at the top of
+the script if `security find-identity -v -p codesigning` shows a different one
+on your machine.
+
+`swift run AgentIsland` / `swift build` still work for quick iteration — you'll
+just eat a Keychain prompt each time the binary actually changes.
 
 You can also open this folder in Xcode and run the `AgentIsland` executable target.
 

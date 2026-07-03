@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```sh
 swift build                 # compile
-swift run AgentIsland       # build + launch the app
+swift run AgentIsland       # build + launch the app (ad-hoc signed — reprompts Keychain every rebuild)
+./run-signed.sh             # build + launch signed with a stable dev identity (no repeat Keychain prompts)
 swift test                  # run all tests
 
 # single test (XCTest, filter by Suite/Method)
