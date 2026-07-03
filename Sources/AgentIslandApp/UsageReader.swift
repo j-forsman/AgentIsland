@@ -5,11 +5,14 @@ final class UsageReader {
     /// so an idle Codex doesn't re-read and JSON-scan session files every refresh.
     private var codexCache: (mtime: Date, snapshot: CodexRateLimitSnapshot)?
 
-    func snapshots(settings: AgentIslandSettings, sessions: [SessionSummary], now: Date = Date(), claudeLive: ClaudeUsageClient.Live? = nil) -> [UsageSnapshot] {
+    func snapshots(settings: AgentIslandSettings, sessions: [SessionSummary], now: Date = Date(), claudeLive: ClaudeUsageClient.UsageResult? = nil) -> [UsageSnapshot] {
         var snapshots: [UsageSnapshot] = []
         if settings.claudeEnabled {
-            if let live = claudeLive {
-                snapshots.append(claudeLiveSnapshot(live, now: now))
+            if let result = claudeLive, result.live != nil || result.rateLimitedUntil != nil {
+                // Either real data (fresh or cached) or an active rate-limit — both
+                // belong on the live-style card. Only a *different* kind of failure
+                // (no cache, not rate-limited) falls back to local token counts.
+                snapshots.append(claudeLiveSnapshot(live: result.live, rateLimitedUntil: result.rateLimitedUntil, now: now))
             } else {
                 snapshots.append(claudeSnapshot(root: settings.claudeRoot, sessions: sessions, now: now))
             }
@@ -21,17 +24,24 @@ final class UsageReader {
     }
 
     /// Real plan limits from api/oauth/usage — a proper percentage matching Codex.
-    private func claudeLiveSnapshot(_ live: ClaudeUsageClient.Live, now: Date) -> UsageSnapshot {
-        UsageSnapshot(
+    /// `rateLimitedUntil` set means the server returned 429 on the last attempt;
+    /// `live` (fresh or the last good cached value) may still be present to show
+    /// alongside that, so the card doesn't go blank just because a poll got throttled.
+    private func claudeLiveSnapshot(live: ClaudeUsageClient.Live?, rateLimitedUntil: Date?, now: Date) -> UsageSnapshot {
+        let rateLimitNote = rateLimitedUntil.map { retryAt -> String in
+            let remaining = max(0, Int(retryAt.timeIntervalSince(now)))
+            return "Rate limited by Anthropic — retrying in \(remaining)s"
+        }
+        return UsageSnapshot(
             agent: .claude,
             title: "5h limit",
-            usedTokens: Int(live.fiveHourPercent.rounded()),
-            limitTokens: 100,
-            secondaryUsedTokens: Int(live.weeklyPercent.rounded()),
+            usedTokens: live.map { Int($0.fiveHourPercent.rounded()) },
+            limitTokens: live != nil ? 100 : nil,
+            secondaryUsedTokens: live.map { Int($0.weeklyPercent.rounded()) },
             secondaryLabel: "weekly",
-            resetText: Self.resetText(live.fiveHourResetsAt, now: now, window: 300),
-            secondaryResetText: Self.resetText(live.weeklyResetsAt, now: now, window: 10_080),
-            sourceText: "plan usage",
+            resetText: rateLimitNote ?? live.map { Self.resetText($0.fiveHourResetsAt, now: now, window: 300) },
+            secondaryResetText: rateLimitNote == nil ? live.map { Self.resetText($0.weeklyResetsAt, now: now, window: 10_080) } : nil,
+            sourceText: rateLimitedUntil != nil ? "rate limited" : "plan usage",
             updatedAt: now
         )
     }
@@ -73,15 +83,26 @@ final class UsageReader {
 
     private func codexSnapshot(root: String, sessions: [SessionSummary], now: Date) -> UsageSnapshot {
         if let rateLimit = latestCodexRateLimit(root: root) {
+            // Codex has no live API — its numbers only come from whatever a local
+            // session file last recorded. If Codex hasn't run since before its own
+            // window would have reset, that recorded percentage is provably wrong
+            // (the window has turned over at least once with nothing to show it),
+            // so show it as unknown instead of a stale, misleading number.
+            let sinceUpdate = now.timeIntervalSince(rateLimit.updatedAt)
+            let primaryStale = sinceUpdate > Double(rateLimit.primaryWindowMinutes) * 60
+            let weeklyStale = sinceUpdate > Double(10_080) * 60
+
             return UsageSnapshot(
                 agent: .codex,
                 title: "5h limit",
-                usedTokens: Int(rateLimit.primaryUsedPercent.rounded()),
-                limitTokens: 100,
-                secondaryUsedTokens: Int(rateLimit.secondaryUsedPercent.rounded()),
+                usedTokens: primaryStale ? nil : Int(rateLimit.primaryUsedPercent.rounded()),
+                limitTokens: primaryStale ? nil : 100,
+                secondaryUsedTokens: weeklyStale ? nil : Int(rateLimit.secondaryUsedPercent.rounded()),
                 secondaryLabel: "weekly",
-                resetText: Self.resetText(rateLimit.primaryResetsAt, now: now, window: rateLimit.primaryWindowMinutes),
-                secondaryResetText: Self.resetText(rateLimit.secondaryResetsAt, now: now, window: 10_080),
+                resetText: primaryStale
+                    ? "no Codex activity in \(Self.elapsedText(sinceUpdate)) — usage unknown"
+                    : Self.resetText(rateLimit.primaryResetsAt, now: now, window: rateLimit.primaryWindowMinutes),
+                secondaryResetText: weeklyStale ? nil : Self.resetText(rateLimit.secondaryResetsAt, now: now, window: 10_080),
                 sourceText: rateLimit.planType,
                 updatedAt: rateLimit.updatedAt
             )
@@ -154,6 +175,16 @@ final class UsageReader {
     private func epochDate(_ value: Any?) -> Date? {
         guard let seconds = (value as? Double) ?? JSONHelpers.intValue(value).map(Double.init), seconds > 0 else { return nil }
         return Date(timeIntervalSince1970: seconds)
+    }
+
+    /// "3h 8m" / "2d 4h" — how long ago something happened, for the stale-data message.
+    static func elapsedText(_ seconds: Double) -> String {
+        let totalHours = Int(seconds) / 3600
+        let minutes = (Int(seconds) % 3600) / 60
+        if totalHours >= 24 {
+            return "\(totalHours / 24)d \(totalHours % 24)h"
+        }
+        return totalHours > 0 ? "\(totalHours)h \(minutes)m" : "\(minutes)m"
     }
 
     /// Live countdown to the window reset, e.g. "resets in 2h 14m" or, for windows

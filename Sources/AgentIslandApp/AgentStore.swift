@@ -174,13 +174,14 @@ actor RefreshEngine {
         }
         tick &+= 1
 
-        let claudeLive = settings.claudeEnabled ? await claudeClient.usage() : nil
+        let claudeLive: ClaudeUsageClient.UsageResult? = settings.claudeEnabled ? await claudeClient.usage() : nil
+        let usage = usageReader.snapshots(settings: settings, sessions: sorted, now: now, claudeLive: claudeLive)
 
         return RefreshResult(
             sessions: sorted,
             servers: lastServers,
             routes: QuickRoutes.routes(settings: settings),
-            usage: usageReader.snapshots(settings: settings, sessions: sorted, now: now, claudeLive: claudeLive)
+            usage: usage
         )
     }
 

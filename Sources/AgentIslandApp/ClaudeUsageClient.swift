@@ -14,36 +14,77 @@ actor ClaudeUsageClient {
         let weeklyResetsAt: Date?
     }
 
+    /// `live` is the best available data (fresh, or the last good value while
+    /// rate-limited/erroring); `rateLimitedUntil`, when set, means the server
+    /// itself returned 429 and callers should show that plainly instead of
+    /// silently falling back to an unrelated local data source.
+    struct UsageResult: Sendable {
+        let live: Live?
+        let rateLimitedUntil: Date?
+    }
+
     private static let clientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
     private static let keychainService = "Claude Code-credentials"
     private static let refreshURL = URL(string: "https://platform.claude.com/v1/oauth/token")!
     private static let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
+    // Anthropic's 429 responses here have carried a `retry-after: 0`, which isn't
+    // an actual instruction — so back off for a fixed window instead of hammering
+    // the endpoint again on the next cache expiry (every 45s) while still limited.
+    private static let rateLimitBackoff: TimeInterval = 90
 
     private var cached: Live?
     private var lastFetch = Date.distantPast
+    private var rateLimitedUntil: Date?
 
-    /// Cached for 45s; returns the last good value on transient failure.
-    func usage() async -> Live? {
-        if let cached, Date().timeIntervalSince(lastFetch) < 45 { return cached }
-        guard let token = await validAccessToken() else { return cached }
-        guard let live = await fetchUsage(token: token) else { return cached }
-        cached = live
-        lastFetch = Date()
-        return live
+    /// Cached for 45s; returns the last good value (plus rate-limit status) on failure.
+    func usage() async -> UsageResult {
+        let now = Date()
+        if let rateLimitedUntil, now < rateLimitedUntil {
+            return UsageResult(live: cached, rateLimitedUntil: rateLimitedUntil)
+        }
+        if let cached, now.timeIntervalSince(lastFetch) < 45 {
+            return UsageResult(live: cached, rateLimitedUntil: nil)
+        }
+        guard let token = await validAccessToken() else {
+            return UsageResult(live: cached, rateLimitedUntil: nil)
+        }
+        switch await fetchUsage(token: token) {
+        case .success(let live):
+            cached = live
+            lastFetch = Date()
+            rateLimitedUntil = nil
+            return UsageResult(live: live, rateLimitedUntil: nil)
+        case .rateLimited:
+            let retryAt = Date().addingTimeInterval(Self.rateLimitBackoff)
+            rateLimitedUntil = retryAt
+            return UsageResult(live: cached, rateLimitedUntil: retryAt)
+        case .failure:
+            return UsageResult(live: cached, rateLimitedUntil: nil)
+        }
     }
 
     // MARK: - Usage request
 
-    private func fetchUsage(token: String) async -> Live? {
+    private enum FetchOutcome {
+        case success(Live)
+        case rateLimited
+        case failure
+    }
+
+    private func fetchUsage(token: String) async -> FetchOutcome {
         var request = URLRequest(url: Self.usageURL, timeoutInterval: 12)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.setValue("AgentIsland/1.0", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+              let http = response as? HTTPURLResponse else {
+            return .failure
+        }
+        if http.statusCode == 429 { return .rateLimited }
+        guard http.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+            return .failure
         }
         func window(_ key: String) -> (Double, Date?) {
             let dict = object[key] as? [String: Any]
@@ -52,7 +93,7 @@ actor ClaudeUsageClient {
         }
         let five = window("five_hour")
         let week = window("seven_day")
-        return Live(fiveHourPercent: five.0, fiveHourResetsAt: five.1, weeklyPercent: week.0, weeklyResetsAt: week.1)
+        return .success(Live(fiveHourPercent: five.0, fiveHourResetsAt: five.1, weeklyPercent: week.0, weeklyResetsAt: week.1))
     }
 
     // MARK: - Token
