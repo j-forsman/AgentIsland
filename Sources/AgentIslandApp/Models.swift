@@ -129,6 +129,7 @@ struct AgentIslandSettings: Equatable, Sendable {
     var codexEnabled = true
     var claudeEnabled = true
     var serversEnabled = true
+    var quotaWarningsEnabled = true
     var codexRoot: String = NSString(string: "~/.codex").expandingTildeInPath
     var claudeRoot: String = NSString(string: "~/.claude").expandingTildeInPath
 }

@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import UserNotifications
 
 @MainActor
 final class AgentStore: ObservableObject {
@@ -18,20 +19,55 @@ final class AgentStore: ObservableObject {
     private let engine = RefreshEngine()
     private var timer: Timer?
     private var isRefreshing = false
+    // The Timer itself stays a fixed, simple 2s tick; this gate decides whether
+    // a given tick actually triggers a refresh. When conserving power the
+    // effective interval stretches to 8s — cuts file I/O, lsof subprocess
+    // spawns, and network calls to a quarter without touching RefreshEngine.
+    private var nextAllowedRefresh = Date.distantPast
+    // Which (agent, window) thresholds have already fired, so crossing 80% only
+    // warns once — cleared automatically once usage drops back below a
+    // threshold (e.g. after a reset), so the next approach warns again too.
+    private var firedQuotaThresholds: [String: Set<Int>] = [:]
+    private static let quotaWarningThresholds = [80, 95]
 
     var activeSessionCount: Int {
         sessions.filter { $0.inferredState == .active || $0.inferredState == .attention }.count
     }
 
+    // Usage clients already cache live data for 45s internally, so polling more
+    // often than this doesn't get fresher numbers — only session activity
+    // (active/needs-attention) benefits from a shorter cadence, and 5s is still
+    // "live"-feeling for that. Same 4x ratio as before for power-conserving.
+    private static let normalRefreshInterval: TimeInterval = 5
+    private static let conservingRefreshInterval: TimeInterval = 20
+
     init() {
         settings = Self.loadSettings()
         routes = QuickRoutes.routes(settings: settings)
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: Self.normalRefreshInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.refresh()
+                self?.tick()
             }
         }
+        // UNUserNotificationCenter needs a real app bundle (CFBundleIdentifier) to
+        // exist at all — it hard-crashes ("bundleProxyForCurrentProcess is nil")
+        // when launched as a raw SPM binary via `swift run`/`swift build`. Only
+        // `run-signed.sh`'s wrapped .app bundle has one, so quota warnings are
+        // silently unavailable outside that launch path instead of crashing.
+        if Self.hasAppBundle {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+    }
+
+    private static var hasAppBundle: Bool { Bundle.main.bundleIdentifier != nil }
+
+    private func tick() {
+        let now = Date()
+        guard now >= nextAllowedRefresh else { return }
+        let interval: TimeInterval = PowerStatus.shouldConservePower() ? 8 : 2
+        nextAllowedRefresh = now.addingTimeInterval(interval)
+        refresh()
     }
 
     /// Static, no file/network I/O — for offscreen rendering (RenderPreview) only.
@@ -59,7 +95,50 @@ final class AgentStore: ObservableObject {
             self.routes = result.routes
             self.usage = result.usage
             self.isRefreshing = false
+            if self.settings.quotaWarningsEnabled {
+                self.checkQuotaWarnings(result.usage)
+            }
         }
+    }
+
+    /// Fires a local notification the first time an agent's 5h or weekly usage
+    /// crosses 80%/95% — not on every refresh while it stays above, and fires
+    /// again next time if it drops back below first (e.g. after a reset).
+    private func checkQuotaWarnings(_ snapshots: [UsageSnapshot]) {
+        for snapshot in snapshots {
+            if let progress = snapshot.progress {
+                checkQuotaThreshold(
+                    key: "\(snapshot.agent.rawValue)-5h", agent: snapshot.agent,
+                    label: "5h limit", percent: Int((progress * 100).rounded())
+                )
+            }
+            if snapshot.secondaryLabel == "weekly", let used = snapshot.secondaryUsedTokens {
+                checkQuotaThreshold(key: "\(snapshot.agent.rawValue)-weekly", agent: snapshot.agent, label: "weekly limit", percent: used)
+            }
+        }
+    }
+
+    private func checkQuotaThreshold(key: String, agent: AgentKind, label: String, percent: Int) {
+        var fired = firedQuotaThresholds[key] ?? []
+        fired = fired.filter { percent >= $0 }   // dropped back below → eligible to warn again
+        for threshold in Self.quotaWarningThresholds where percent >= threshold && !fired.contains(threshold) {
+            fired.insert(threshold)
+            postQuotaWarning(agent: agent, label: label, percent: percent, threshold: threshold)
+        }
+        firedQuotaThresholds[key] = fired
+    }
+
+    private func postQuotaWarning(agent: AgentKind, label: String, percent: Int, threshold: Int) {
+        guard Self.hasAppBundle else { return }   // see the crash-guard note in init()
+        let content = UNMutableNotificationContent()
+        content.title = "\(agent.displayName) \(label) at \(percent)%"
+        content.body = threshold >= 95 ? "You're almost at your limit." : "Approaching your usage limit."
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "quota-\(agent.rawValue)-\(label)-\(threshold)-\(Date().timeIntervalSince1970)",
+            content: content, trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request)
     }
 
     func openPath(_ path: String) {
@@ -89,6 +168,7 @@ final class AgentStore: ObservableObject {
         defaults.set(settings.codexEnabled, forKey: "codexEnabled")
         defaults.set(settings.claudeEnabled, forKey: "claudeEnabled")
         defaults.set(settings.serversEnabled, forKey: "serversEnabled")
+        defaults.set(settings.quotaWarningsEnabled, forKey: "quotaWarningsEnabled")
         defaults.set(settings.codexRoot, forKey: "codexRoot")
         defaults.set(settings.claudeRoot, forKey: "claudeRoot")
     }
@@ -104,6 +184,9 @@ final class AgentStore: ObservableObject {
         }
         if defaults.object(forKey: "serversEnabled") != nil {
             settings.serversEnabled = defaults.bool(forKey: "serversEnabled")
+        }
+        if defaults.object(forKey: "quotaWarningsEnabled") != nil {
+            settings.quotaWarningsEnabled = defaults.bool(forKey: "quotaWarningsEnabled")
         }
         settings.codexRoot = defaults.string(forKey: "codexRoot") ?? settings.codexRoot
         settings.claudeRoot = defaults.string(forKey: "claudeRoot") ?? settings.claudeRoot

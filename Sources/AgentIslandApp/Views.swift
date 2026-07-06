@@ -935,6 +935,12 @@ struct SettingsView: View {
             Section("Local servers") {
                 Toggle("Scan ports 3000-9999", isOn: Binding(get: { store.settings.serversEnabled }, set: { store.settings.serversEnabled = $0 }))
             }
+            Section("Notifications") {
+                Toggle(
+                    "Warn at 80% / 95% usage",
+                    isOn: Binding(get: { store.settings.quotaWarningsEnabled }, set: { store.settings.quotaWarningsEnabled = $0 })
+                )
+            }
             Section {
                 Button("Refresh now") { store.refresh(userInitiated: true) }
             }
