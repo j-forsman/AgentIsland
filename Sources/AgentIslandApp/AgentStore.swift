@@ -34,12 +34,12 @@ final class AgentStore: ObservableObject {
         sessions.filter { $0.inferredState == .active || $0.inferredState == .attention }.count
     }
 
-    // Usage clients already cache live data for 45s internally, so polling more
-    // often than this doesn't get fresher numbers — only session activity
-    // (active/needs-attention) benefits from a shorter cadence, and 5s is still
-    // "live"-feeling for that. Same 4x ratio as before for power-conserving.
-    private static let normalRefreshInterval: TimeInterval = 5
-    private static let conservingRefreshInterval: TimeInterval = 20
+    // 180s — matches SessionReaderSupport's "active" threshold (also raised to
+    // 180s), so a session can't fall out of range before we'd ever poll again.
+    // Usage clients cache live data for 45s regardless, so this doesn't cost
+    // any usage-percentage freshness either.
+    private static let normalRefreshInterval: TimeInterval = 180
+    private static let conservingRefreshInterval: TimeInterval = 360
 
     init() {
         settings = Self.loadSettings()
@@ -65,7 +65,7 @@ final class AgentStore: ObservableObject {
     private func tick() {
         let now = Date()
         guard now >= nextAllowedRefresh else { return }
-        let interval: TimeInterval = PowerStatus.shouldConservePower() ? 8 : 2
+        let interval = PowerStatus.shouldConservePower() ? Self.conservingRefreshInterval : Self.normalRefreshInterval
         nextAllowedRefresh = now.addingTimeInterval(interval)
         refresh()
     }

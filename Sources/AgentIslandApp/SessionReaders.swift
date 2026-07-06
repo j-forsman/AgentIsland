@@ -60,7 +60,11 @@ enum SessionReaderSupport {
             return .attention
         }
         let age = now.timeIntervalSince(lastUpdated)
-        if age <= 120 {
+        // Matches AgentStore's normal poll interval (180s) — raised from the old
+        // 120s along with that interval, so "active" stays reachable: a session
+        // can't be correctly marked active if the poll cadence is looser than
+        // the window that defines "active" in the first place.
+        if age <= 180 {
             return .active
         }
         if age <= 1_800 {
