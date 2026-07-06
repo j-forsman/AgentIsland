@@ -44,14 +44,16 @@ final class AgentStore: ObservableObject {
 
     /// Reads session files and shells out to `lsof` — all off the main thread so
     /// the UI never blocks (this was the beachball). Results are applied on main.
-    func refresh() {
+    /// `userInitiated` (an explicit Refresh click) bypasses the usage clients'
+    /// rate-limit backoff — only the automatic 2s poll respects it.
+    func refresh(userInitiated: Bool = false) {
         guard !isRefreshing else { return }   // don't pile up if a load runs long
         isRefreshing = true
         let settings = self.settings
         let now = Date()
         let engine = self.engine
         Task {
-            let result = await engine.load(settings: settings, now: now)
+            let result = await engine.load(settings: settings, now: now, userInitiated: userInitiated)
             self.sessions = result.sessions
             self.servers = result.servers
             self.routes = result.routes
@@ -135,8 +137,9 @@ actor RefreshEngine {
     private let serverScanner = LocalServerScanner()
     private let usageReader = UsageReader()
     private let claudeClient = ClaudeUsageClient()
+    private let codexClient = CodexUsageClient()
 
-    func load(settings: AgentIslandSettings, now: Date) async -> RefreshResult {
+    func load(settings: AgentIslandSettings, now: Date, userInitiated: Bool = false) async -> RefreshResult {
         var sessions: [SessionSummary] = []
         var seen = Set<String>()
 
@@ -174,8 +177,13 @@ actor RefreshEngine {
         }
         tick &+= 1
 
-        let claudeLive: ClaudeUsageClient.UsageResult? = settings.claudeEnabled ? await claudeClient.usage() : nil
-        let usage = usageReader.snapshots(settings: settings, sessions: sorted, now: now, claudeLive: claudeLive)
+        let claudeLive: ClaudeUsageClient.UsageResult? = settings.claudeEnabled
+            ? await claudeClient.usage(bypassBackoff: userInitiated) : nil
+        let codexLive: CodexUsageClient.UsageResult? = settings.codexEnabled
+            ? await codexClient.usage(bypassBackoff: userInitiated) : nil
+        let usage = usageReader.snapshots(
+            settings: settings, sessions: sorted, now: now, claudeLive: claudeLive, codexLive: codexLive
+        )
 
         return RefreshResult(
             sessions: sorted,

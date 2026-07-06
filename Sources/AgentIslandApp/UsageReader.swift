@@ -5,7 +5,10 @@ final class UsageReader {
     /// so an idle Codex doesn't re-read and JSON-scan session files every refresh.
     private var codexCache: (mtime: Date, snapshot: CodexRateLimitSnapshot)?
 
-    func snapshots(settings: AgentIslandSettings, sessions: [SessionSummary], now: Date = Date(), claudeLive: ClaudeUsageClient.UsageResult? = nil) -> [UsageSnapshot] {
+    func snapshots(
+        settings: AgentIslandSettings, sessions: [SessionSummary], now: Date = Date(),
+        claudeLive: ClaudeUsageClient.UsageResult? = nil, codexLive: CodexUsageClient.UsageResult? = nil
+    ) -> [UsageSnapshot] {
         var snapshots: [UsageSnapshot] = []
         if settings.claudeEnabled {
             if let result = claudeLive, result.live != nil || result.rateLimitedUntil != nil {
@@ -18,9 +21,36 @@ final class UsageReader {
             }
         }
         if settings.codexEnabled {
-            snapshots.append(codexSnapshot(root: settings.codexRoot, sessions: sessions, now: now))
+            if let result = codexLive, result.live != nil || result.rateLimitedUntil != nil {
+                snapshots.append(codexLiveSnapshot(live: result.live, rateLimitedUntil: result.rateLimitedUntil, now: now))
+            } else {
+                // Codex CLI not logged in (no ~/.codex/auth.json) or some other
+                // non-rate-limit failure — fall back to scraping local session files.
+                snapshots.append(codexSnapshot(root: settings.codexRoot, sessions: sessions, now: now))
+            }
         }
         return snapshots
+    }
+
+    /// Real plan limits live from the same backend the Codex CLI itself uses —
+    /// see CodexUsageClient. Mirrors claudeLiveSnapshot's shape/behavior exactly.
+    private func codexLiveSnapshot(live: CodexUsageClient.Live?, rateLimitedUntil: Date?, now: Date) -> UsageSnapshot {
+        let rateLimitNote = rateLimitedUntil.map { retryAt -> String in
+            let remaining = max(0, Int(retryAt.timeIntervalSince(now)))
+            return "Rate limited by OpenAI — retrying in \(remaining)s"
+        }
+        return UsageSnapshot(
+            agent: .codex,
+            title: "5h limit",
+            usedTokens: live.map { Int($0.fiveHourPercent.rounded()) },
+            limitTokens: live != nil ? 100 : nil,
+            secondaryUsedTokens: live.map { Int($0.weeklyPercent.rounded()) },
+            secondaryLabel: "weekly",
+            resetText: rateLimitNote ?? live.map { Self.resetText($0.fiveHourResetsAt, now: now, window: 300) },
+            secondaryResetText: rateLimitNote == nil ? live.map { Self.resetText($0.weeklyResetsAt, now: now, window: 10_080) } : nil,
+            sourceText: rateLimitedUntil != nil ? "rate limited" : (live?.planType ?? "plan usage"),
+            updatedAt: now
+        )
     }
 
     /// Real plan limits from api/oauth/usage — a proper percentage matching Codex.

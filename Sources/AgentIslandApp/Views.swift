@@ -198,7 +198,7 @@ struct IslandRootView: View {
                 if let expanded = note.object as? Bool { isExpanded = expanded }
             }
             .contextMenu {
-                Button("Refresh Now") { store.refresh() }
+                Button("Refresh Now") { store.refresh(userInitiated: true) }
                 Button("Settings…") { openSettings() }
                 Divider()
                 Button("Quit AgentIsland") { NSApp.terminate(nil) }
@@ -271,7 +271,7 @@ struct ExpandedHeader: View {
             }
             .font(.system(size: 10.5, weight: .medium))
             Spacer()
-            Button { store.refresh() } label: {
+            Button { store.refresh(userInitiated: true) } label: {
                 Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(GlassIconButtonStyle(size: 22))
@@ -936,7 +936,7 @@ struct SettingsView: View {
                 Toggle("Scan ports 3000-9999", isOn: Binding(get: { store.settings.serversEnabled }, set: { store.settings.serversEnabled = $0 }))
             }
             Section {
-                Button("Refresh now") { store.refresh() }
+                Button("Refresh now") { store.refresh(userInitiated: true) }
             }
         }
         .formStyle(.grouped)

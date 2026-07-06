@@ -27,19 +27,37 @@ actor ClaudeUsageClient {
     private static let keychainService = "Claude Code-credentials"
     private static let refreshURL = URL(string: "https://platform.claude.com/v1/oauth/token")!
     private static let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
-    // Anthropic's 429 responses here have carried a `retry-after: 0`, which isn't
-    // an actual instruction — so back off for a fixed window instead of hammering
-    // the endpoint again on the next cache expiry (every 45s) while still limited.
-    private static let rateLimitBackoff: TimeInterval = 90
+    // Anthropic's `Retry-After` here has been seen as a placeholder `0`, not a
+    // real instruction, so a zero/past value falls back to this cooldown instead
+    // of retrying immediately and just getting rate-limited again.
+    private static let defaultRateLimitCooldown: TimeInterval = 300
+    private static let rateLimitedUntilDefaultsKey = "claudeUsageRateLimitedUntil"
 
     private var cached: Live?
     private var lastFetch = Date.distantPast
-    private var rateLimitedUntil: Date?
+    // Persisted (not just in-memory) so restarting the app during a dev session
+    // — which happens a lot — doesn't throw away the backoff and immediately
+    // re-trigger the same rate limit.
+    private var rateLimitedUntil: Date? {
+        get {
+            let raw = UserDefaults.standard.double(forKey: Self.rateLimitedUntilDefaultsKey)
+            return raw > 0 ? Date(timeIntervalSince1970: raw) : nil
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue.timeIntervalSince1970, forKey: Self.rateLimitedUntilDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.rateLimitedUntilDefaultsKey)
+            }
+        }
+    }
 
-    /// Cached for 45s; returns the last good value (plus rate-limit status) on failure.
-    func usage() async -> UsageResult {
+    /// Cached for 45s; returns the last good value (plus rate-limit status) on
+    /// failure. `bypassBackoff` lets an explicit user "Refresh" try anyway even
+    /// during a backoff window — only automatic polling respects it.
+    func usage(bypassBackoff: Bool = false) async -> UsageResult {
         let now = Date()
-        if let rateLimitedUntil, now < rateLimitedUntil {
+        if !bypassBackoff, let rateLimitedUntil, now < rateLimitedUntil {
             return UsageResult(live: cached, rateLimitedUntil: rateLimitedUntil)
         }
         if let cached, now.timeIntervalSince(lastFetch) < 45 {
@@ -54,8 +72,8 @@ actor ClaudeUsageClient {
             lastFetch = Date()
             rateLimitedUntil = nil
             return UsageResult(live: live, rateLimitedUntil: nil)
-        case .rateLimited:
-            let retryAt = Date().addingTimeInterval(Self.rateLimitBackoff)
+        case .rateLimited(let retryAfter):
+            let retryAt = (retryAfter.flatMap { $0 > now ? $0 : nil }) ?? now.addingTimeInterval(Self.defaultRateLimitCooldown)
             rateLimitedUntil = retryAt
             return UsageResult(live: cached, rateLimitedUntil: retryAt)
         case .failure:
@@ -67,7 +85,7 @@ actor ClaudeUsageClient {
 
     private enum FetchOutcome {
         case success(Live)
-        case rateLimited
+        case rateLimited(retryAfter: Date?)
         case failure
     }
 
@@ -81,7 +99,9 @@ actor ClaudeUsageClient {
               let http = response as? HTTPURLResponse else {
             return .failure
         }
-        if http.statusCode == 429 { return .rateLimited }
+        if http.statusCode == 429 {
+            return .rateLimited(retryAfter: Self.retryAfterDate(from: http, now: Date()))
+        }
         guard http.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .failure
@@ -94,6 +114,22 @@ actor ClaudeUsageClient {
         let five = window("five_hour")
         let week = window("seven_day")
         return .success(Live(fiveHourPercent: five.0, fiveHourResetsAt: five.1, weeklyPercent: week.0, weeklyResetsAt: week.1))
+    }
+
+    /// Parses `Retry-After` as either delta-seconds or an HTTP-date. A `0` or
+    /// past value is treated as absent (see the cooldown comment above) rather
+    /// than "retry now".
+    private static func retryAfterDate(from response: HTTPURLResponse, now: Date) -> Date? {
+        guard let raw = response.value(forHTTPHeaderField: "Retry-After")?
+            .trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return nil }
+        if let seconds = TimeInterval(raw), seconds > 0 {
+            return now.addingTimeInterval(seconds)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss zzz"
+        return formatter.date(from: raw)
     }
 
     // MARK: - Token
