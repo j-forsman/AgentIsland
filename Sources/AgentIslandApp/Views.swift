@@ -153,7 +153,6 @@ struct NotchShape: Shape {
 
 struct IslandRootView: View {
     @EnvironmentObject private var store: AgentStore
-    @Environment(\.openSettings) private var openSettings
     @State private var isExpanded = false
 
     var body: some View {
@@ -199,7 +198,12 @@ struct IslandRootView: View {
             }
             .contextMenu {
                 Button("Refresh Now") { store.refresh(userInitiated: true) }
-                Button("Settings…") { openSettings() }
+                Button("Settings…") {
+                    NotificationCenter.default.post(name: .agentIslandOpenSettings, object: nil)
+                }
+                Button("Reset Position") {
+                    NotificationCenter.default.post(name: .agentIslandResetPosition, object: nil)
+                }
                 Divider()
                 Button("Quit AgentIsland") { NSApp.terminate(nil) }
             }
@@ -940,6 +944,24 @@ struct SettingsView: View {
                     "Warn at 80% / 95% usage",
                     isOn: Binding(get: { store.settings.quotaWarningsEnabled }, set: { store.settings.quotaWarningsEnabled = $0 })
                 )
+            }
+            Section("App") {
+                Toggle(
+                    "Start with macOS",
+                    isOn: Binding(
+                        get: { store.settings.launchAtLoginEnabled },
+                        set: { store.setLaunchAtLogin($0) }
+                    )
+                )
+                if let error = store.launchAtLoginError, !error.isEmpty {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                Button("Reset island position") {
+                    NotificationCenter.default.post(name: .agentIslandResetPosition, object: nil)
+                }
+                Button("Quit AgentIsland") { NSApp.terminate(nil) }
             }
             Section {
                 Button("Refresh now") { store.refresh(userInitiated: true) }

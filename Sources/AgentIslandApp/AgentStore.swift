@@ -9,6 +9,7 @@ final class AgentStore: ObservableObject {
     @Published private(set) var servers: [LocalServer] = []
     @Published private(set) var routes: [QuickRoute] = []
     @Published private(set) var usage: [UsageSnapshot] = []
+    @Published private(set) var launchAtLoginError: String?
     @Published var settings: AgentIslandSettings {
         didSet {
             saveSettings()
@@ -163,12 +164,23 @@ final class AgentStore: ObservableObject {
         NSPasteboard.general.setString(string, forType: .string)
     }
 
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LaunchAtLoginController.setEnabled(enabled)
+            launchAtLoginError = nil
+        } catch {
+            launchAtLoginError = error.localizedDescription
+        }
+        settings.launchAtLoginEnabled = LaunchAtLoginController.isEnabled
+    }
+
     private func saveSettings() {
         let defaults = UserDefaults.standard
         defaults.set(settings.codexEnabled, forKey: "codexEnabled")
         defaults.set(settings.claudeEnabled, forKey: "claudeEnabled")
         defaults.set(settings.serversEnabled, forKey: "serversEnabled")
         defaults.set(settings.quotaWarningsEnabled, forKey: "quotaWarningsEnabled")
+        defaults.set(settings.launchAtLoginEnabled, forKey: "launchAtLoginEnabled")
         defaults.set(settings.codexRoot, forKey: "codexRoot")
         defaults.set(settings.claudeRoot, forKey: "claudeRoot")
     }
@@ -188,6 +200,7 @@ final class AgentStore: ObservableObject {
         if defaults.object(forKey: "quotaWarningsEnabled") != nil {
             settings.quotaWarningsEnabled = defaults.bool(forKey: "quotaWarningsEnabled")
         }
+        settings.launchAtLoginEnabled = LaunchAtLoginController.isEnabled
         settings.codexRoot = defaults.string(forKey: "codexRoot") ?? settings.codexRoot
         settings.claudeRoot = defaults.string(forKey: "claudeRoot") ?? settings.claudeRoot
         return settings

@@ -38,9 +38,11 @@ struct AgentIslandApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var store: AgentStore?
     private var islandController: IslandWindowController?
+    private var settingsController: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        observeAppCommands()
         showIsland()
     }
 
@@ -49,6 +51,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             islandController = IslandWindowController(store: store)
         }
         islandController?.show()
+    }
+
+    func showSettings() {
+        if settingsController == nil {
+            settingsController = SettingsWindowController(store: store)
+        }
+        settingsController?.show()
+    }
+
+    private func observeAppCommands() {
+        NotificationCenter.default.addObserver(
+            forName: .agentIslandOpenSettings,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.showSettings()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: .agentIslandResetPosition,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.islandController?.resetPosition()
+            }
+        }
+    }
+}
+
+@MainActor
+final class SettingsWindowController {
+    private let window: NSWindow
+
+    init(store: AgentStore?) {
+        let content = SettingsView()
+            .environmentObject(store ?? AgentStore())
+            .frame(width: 520)
+
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 420),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "AgentIsland Settings"
+        window.contentView = NSHostingView(rootView: content)
+        window.isReleasedWhenClosed = false
+        window.center()
+    }
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -106,7 +164,7 @@ final class IslandWindowController {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
+        window.isMovableByWindowBackground = false
         window.backgroundColor = .clear
         window.isOpaque = false
         // The window's own shadow is cast from its rectangular frame, not the
@@ -120,6 +178,11 @@ final class IslandWindowController {
     }
 
     func show() {
+        reposition()
+        window.orderFrontRegardless()
+    }
+
+    func resetPosition() {
         reposition()
         window.orderFrontRegardless()
     }
@@ -227,4 +290,6 @@ final class IslandWindowController {
 
 extension Notification.Name {
     static let agentIslandExpansionChanged = Notification.Name("agentIslandExpansionChanged")
+    static let agentIslandOpenSettings = Notification.Name("agentIslandOpenSettings")
+    static let agentIslandResetPosition = Notification.Name("agentIslandResetPosition")
 }

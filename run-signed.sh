@@ -15,9 +15,46 @@
 # Mac), run `security find-identity -v -p codesigning` and swap in your own
 # "Apple Development" entry's hash below.
 set -e
-IDENTITY="YOUR_IDENTITY_HASH"
+DEFAULT_IDENTITY="YOUR_IDENTITY_HASH"
 BINARY=".build/arm64-apple-macosx/debug/AgentIsland"
+APP=".build/AgentIsland.app"
 
-swift build
-codesign --force --sign "$IDENTITY" --identifier "io.github.j-forsman.AgentIsland" "$BINARY"
-exec "$BINARY"
+mkdir -p .build/cache/clang .build/cache/swiftpm
+export CLANG_MODULE_CACHE_PATH="$PWD/.build/cache/clang"
+export SWIFTPM_HOME="$PWD/.build/cache/swiftpm"
+
+swift build --disable-sandbox
+
+IDENTITY="${AGENTISLAND_CODESIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ] && security find-identity -v -p codesigning | grep -q "$DEFAULT_IDENTITY"; then
+  IDENTITY="$DEFAULT_IDENTITY"
+fi
+if [ -z "$IDENTITY" ]; then
+  IDENTITY="$(security find-identity -v -p codesigning | awk -F '"' '/Apple Development/ { print $2; exit }')"
+fi
+if [ -z "$IDENTITY" ]; then
+  IDENTITY="-"
+fi
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS"
+cp "$BINARY" "$APP/Contents/MacOS/AgentIsland"
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+/usr/libexec/PlistBuddy -c 'Clear dict' "$APP/Contents/Info.plist" >/dev/null
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string io.github.j-forsman.AgentIsland' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleName string AgentIsland' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string AgentIsland' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleExecutable string AgentIsland' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundlePackageType string APPL' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleShortVersionString string 1.0' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleVersion string 1' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :LSMinimumSystemVersion string 14.0' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :LSUIElement bool true' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :NSPrincipalClass string NSApplication' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleSupportedPlatforms array' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleSupportedPlatforms:0 string MacOSX' "$APP/Contents/Info.plist"
+
+codesign --force --deep --sign "$IDENTITY" "$APP"
+pkill -x AgentIsland 2>/dev/null || true
+exec "$APP/Contents/MacOS/AgentIsland"
