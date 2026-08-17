@@ -95,8 +95,18 @@ actor ClaudeUsageClient {
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.setValue("AgentIsland/1.0", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse else {
+        let data: Data
+        let http: HTTPURLResponse
+        do {
+            let (respData, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                debugPrint("AgentIsland: usage fetch got a non-HTTP response")
+                return .failure
+            }
+            data = respData
+            http = httpResponse
+        } catch {
+            debugPrint("AgentIsland: usage fetch request failed: \(error)")
             return .failure
         }
         if http.statusCode == 429 {
@@ -104,6 +114,7 @@ actor ClaudeUsageClient {
         }
         guard http.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            debugPrint("AgentIsland: usage fetch got status \(http.statusCode): \(String(data: data, encoding: .utf8) ?? "<non-utf8 body>")")
             return .failure
         }
         func window(_ key: String) -> (Double, Date?) {
@@ -139,7 +150,11 @@ actor ClaudeUsageClient {
         let expiresAt = (oauth["expiresAt"] as? Double) ?? Double(JSONHelpers.intValue(oauth["expiresAt"]) ?? 0)
         let stillValid = expiresAt / 1000 > Date().timeIntervalSince1970 + 60
         if stillValid, let token = oauth["accessToken"] as? String { return token }
-        guard let refreshToken = oauth["refreshToken"] as? String else { return oauth["accessToken"] as? String }
+        guard let refreshToken = oauth["refreshToken"] as? String else {
+            debugPrint("AgentIsland: no refreshToken in Keychain oauth blob, and access token is expired")
+            return oauth["accessToken"] as? String
+        }
+        debugPrint("AgentIsland: access token expired, attempting refresh")
         return await refresh(refreshToken: refreshToken)
     }
 
@@ -153,10 +168,15 @@ actor ClaudeUsageClient {
             "refresh_token": refreshToken,
             "client_id": Self.clientID
         ])
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            debugPrint("AgentIsland: token refresh request failed (network error)")
+            return nil
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accessToken = json["access_token"] as? String else {
+            debugPrint("AgentIsland: token refresh got status \(status), body: \(String(data: data, encoding: .utf8) ?? "<non-utf8 body>")")
             return nil
         }
         let expiresIn = (json["expires_in"] as? Double) ?? Double(JSONHelpers.intValue(json["expires_in"]) ?? 3600)
@@ -197,6 +217,8 @@ actor ClaudeUsageClient {
               let oauth = blob["claudeAiOauth"] as? [String: Any] else {
             if status != errSecSuccess {
                 debugPrint("AgentIsland: readKeychain failed, status \(status)")
+            } else {
+                debugPrint("AgentIsland: readKeychain succeeded but item had no parseable claudeAiOauth blob")
             }
             return nil
         }
