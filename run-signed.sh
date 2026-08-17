@@ -57,4 +57,9 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 codesign --force --deep --sign "$IDENTITY" "$APP"
 pkill -x AgentIsland 2>/dev/null || true
-exec "$APP/Contents/MacOS/AgentIsland"
+
+# `open`, not `exec` — launches the app as its own detached process so it
+# keeps running after this terminal closes. To watch live stderr (e.g. for
+# debugging), run the binary directly instead:
+#   .build/AgentIsland.app/Contents/MacOS/AgentIsland
+open "$APP"
