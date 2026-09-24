@@ -34,6 +34,19 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertEqual(snapshots[0].resetText, "today")
     }
 
+    func testClaudeLoginExpiredShowsLoginHintNotTokens() {
+        var settings = AgentIslandSettings()
+        settings.codexEnabled = false
+        let expired = ClaudeUsageClient.UsageResult(live: nil, rateLimitedUntil: nil, loginExpired: true)
+
+        let snapshots = UsageReader().snapshots(settings: settings, sessions: [], claudeLive: expired)
+
+        XCTAssertEqual(snapshots.count, 1)
+        XCTAssertNil(snapshots[0].usedTokens)
+        XCTAssertEqual(snapshots[0].sourceText, "login expired")
+        XCTAssertEqual(snapshots[0].resetText, "Claude login expired – run claude /login")
+    }
+
     func testCodexRateLimitsProduceUsageSnapshot() throws {
         let temp = try makeTempDirectory()
         let sessions = temp.appendingPathComponent("sessions/2026/07/01", isDirectory: true)

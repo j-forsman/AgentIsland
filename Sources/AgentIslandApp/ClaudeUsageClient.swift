@@ -21,6 +21,10 @@ actor ClaudeUsageClient {
     struct UsageResult: Sendable {
         let live: Live?
         let rateLimitedUntil: Date?
+        /// The stored refresh token was rejected (`invalid_grant`) — only a fresh
+        /// `claude /login` fixes that, so callers should say so instead of
+        /// falling back to local token counts.
+        var loginExpired = false
     }
 
     private static let clientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -35,6 +39,10 @@ actor ClaudeUsageClient {
 
     private var cached: Live?
     private var lastFetch = Date.distantPast
+    // The refresh token the server last rejected as expired. Not retried while
+    // the Keychain still holds it (no point hitting the token endpoint every
+    // tick); a new login writes a different token and clears this.
+    private var deadRefreshToken: String?
     // Persisted (not just in-memory) so restarting the app during a dev session
     // — which happens a lot — doesn't throw away the backoff and immediately
     // re-trigger the same rate limit.
@@ -64,7 +72,7 @@ actor ClaudeUsageClient {
             return UsageResult(live: cached, rateLimitedUntil: nil)
         }
         guard let token = await validAccessToken() else {
-            return UsageResult(live: cached, rateLimitedUntil: nil)
+            return UsageResult(live: cached, rateLimitedUntil: nil, loginExpired: deadRefreshToken != nil)
         }
         switch await fetchUsage(token: token) {
         case .success(let live):
@@ -149,11 +157,16 @@ actor ClaudeUsageClient {
         guard let (_, oauth, _) = readKeychain() else { return nil }
         let expiresAt = (oauth["expiresAt"] as? Double) ?? Double(JSONHelpers.intValue(oauth["expiresAt"]) ?? 0)
         let stillValid = expiresAt / 1000 > Date().timeIntervalSince1970 + 60
-        if stillValid, let token = oauth["accessToken"] as? String { return token }
+        if stillValid, let token = oauth["accessToken"] as? String {
+            deadRefreshToken = nil
+            return token
+        }
         guard let refreshToken = oauth["refreshToken"] as? String else {
             debugPrint("AgentIsland: no refreshToken in Keychain oauth blob, and access token is expired")
             return oauth["accessToken"] as? String
         }
+        if refreshToken == deadRefreshToken { return nil }
+        deadRefreshToken = nil
         debugPrint("AgentIsland: access token expired, attempting refresh")
         return await refresh(refreshToken: refreshToken)
     }
@@ -177,6 +190,10 @@ actor ClaudeUsageClient {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accessToken = json["access_token"] as? String else {
             debugPrint("AgentIsland: token refresh got status \(status), body: \(String(data: data, encoding: .utf8) ?? "<non-utf8 body>")")
+            if status == 400, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               json["error"] as? String == "invalid_grant" {
+                deadRefreshToken = refreshToken
+            }
             return nil
         }
         let expiresIn = (json["expires_in"] as? Double) ?? Double(JSONHelpers.intValue(json["expires_in"]) ?? 3600)

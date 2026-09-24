@@ -378,6 +378,7 @@ struct CompactAgentView: View {
     // otherwise renders as a bare "--" indistinguishable from "broken". This
     // reuses the sourceText UsageReader already sets rather than adding a field.
     private var isRateLimited: Bool { snapshot?.sourceText == "rate limited" }
+    private var isLoginExpired: Bool { snapshot?.sourceText == "login expired" }
 
     var body: some View {
         HStack(spacing: 7) {
@@ -400,9 +401,9 @@ struct CompactAgentView: View {
                 AgentMark(agent: agent)
                     .frame(width: 12, height: 12)
                     .foregroundStyle(agent.brand)
-            } else if isRateLimited {
+            } else if isRateLimited || isLoginExpired {
                 Circle().fill(Severity.warn.opacity(0.16))
-                Image(systemName: "clock.arrow.circlepath")
+                Image(systemName: isLoginExpired ? "key.slash" : "clock.arrow.circlepath")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Severity.warn)
             } else {
@@ -436,6 +437,7 @@ struct CompactAgentView: View {
         if let progress = snapshot?.progress { return "\(Int((progress * 100).rounded()))" }
         if let used = snapshot?.usedTokens { return AgentFormat.compact(used) }
         if isRateLimited { return "wait" }
+        if isLoginExpired { return "login" }
         return "--"
     }
 

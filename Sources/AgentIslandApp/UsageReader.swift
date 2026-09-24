@@ -11,7 +11,14 @@ final class UsageReader {
     ) -> [UsageSnapshot] {
         var snapshots: [UsageSnapshot] = []
         if settings.claudeEnabled {
-            if let result = claudeLive, result.live != nil || result.rateLimitedUntil != nil {
+            if claudeLive?.loginExpired == true {
+                snapshots.append(UsageSnapshot(
+                    agent: .claude, title: "5h limit", usedTokens: nil, limitTokens: nil,
+                    secondaryUsedTokens: nil, secondaryLabel: "weekly",
+                    resetText: "Claude login expired – run claude /login",
+                    sourceText: "login expired", updatedAt: now
+                ))
+            } else if let result = claudeLive, result.live != nil || result.rateLimitedUntil != nil {
                 // Either real data (fresh or cached) or an active rate-limit — both
                 // belong on the live-style card. Only a *different* kind of failure
                 // (no cache, not rate-limited) falls back to local token counts.
