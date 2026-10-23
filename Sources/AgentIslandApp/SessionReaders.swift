@@ -74,6 +74,9 @@ enum SessionReaderSupport {
     }
 
     static func readableProjectName(from path: String) -> String {
+        // Claude desktop worktrees live at <repo>/.claude/worktrees/<random-name>;
+        // the random name means nothing, the repo does.
+        let path = path.components(separatedBy: "/.claude/worktrees/").first ?? path
         let last = URL(fileURLWithPath: path).lastPathComponent
         guard !last.isEmpty else { return "Unknown project" }
         return last
@@ -175,7 +178,8 @@ struct CodexSessionReader: AgentSessionReading {
             contextWindow: contextWindow,
             tokenCount: tokenCount == 0 ? nil : tokenCount,
             eventCounts: counts,
-            events: Array(events.suffix(20).reversed())
+            events: Array(events.suffix(20).reversed()),
+            projectPath: projectPath
         )
     }
 }
@@ -235,7 +239,8 @@ struct ClaudeSessionReader: AgentSessionReading {
             contextWindow: contextWindow,
             tokenCount: tokenCount == 0 ? nil : tokenCount,
             eventCounts: counts,
-            events: Array(events.suffix(20).reversed())
+            events: Array(events.suffix(20).reversed()),
+            projectPath: cwd
         )
     }
 

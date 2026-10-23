@@ -109,7 +109,7 @@ enum IslandMetrics {
     // expanded panel looking about 12pt narrower, because its bigger top
     // radius (14 vs 8) ate further into each side wall.
     static var expanded: CGSize {
-        CGSize(width: compact.width - 2 * compactTopRadius + 2 * expandedTopRadius, height: 210)
+        CGSize(width: compact.width - 2 * compactTopRadius + 2 * expandedTopRadius, height: 222)
     }
 }
 
@@ -198,6 +198,12 @@ struct IslandRootView: View {
             }
             .contextMenu {
                 Button("Refresh Now") { store.refresh(userInitiated: true) }
+                Menu("Open Folder") {
+                    ForEach(store.routes.filter(\.exists)) { route in
+                        Button("\(route.agent.displayName) \(route.label)") { store.openPath(route.path) }
+                    }
+                }
+                Divider()
                 Button("Settings…") {
                     NotificationCenter.default.post(name: .agentIslandOpenSettings, object: nil)
                 }
@@ -214,25 +220,14 @@ struct IslandContentView: View {
     @EnvironmentObject private var store: AgentStore
     let isExpanded: Bool
     let compact: Bool
-    @State private var selectedTab: IslandTab = .usage
 
     var body: some View {
         if isExpanded {
             VStack(spacing: 10) {
                 ExpandedHeader()
-                SegmentedTabBar(selection: $selectedTab)
-
-                Group {
-                    switch selectedTab {
-                    case .usage: UsageView()
-                    case .sessions: SessionsView()
-                    case .servers: ServersView()
-                    case .routes: RoutesView()
-                    }
-                }
-                .transition(.opacity)
+                UsageView()
+                NowStrip()
             }
-            .animation(.easeInOut(duration: 0.18), value: selectedTab)
             // Extra clearance beyond the plain outer margin: the NotchShape's top
             // corners recede inward (topRadius 14) to melt into the notch, so
             // content sitting right at a 12px inset was getting clipped by that
@@ -268,12 +263,9 @@ struct ExpandedHeader: View {
 
             // No "AgentIsland" title — it sat in the notch shoulder's clip zone
             // and there's nowhere in a 400pt-wide panel it reads as necessary.
-            HStack(spacing: 4) {
-                StatDot(color: .green, count: store.activeSessionCount, label: "active")
-                Text("·").foregroundStyle(.tertiary)
-                Text("\(store.sessions.count) sessions").foregroundStyle(.secondary)
-            }
-            .font(.system(size: 10.5, weight: .medium))
+            // No total session count either — it landed under the notch.
+            StatDot(color: .green, count: store.activeSessionCount, label: "active")
+                .font(.system(size: 10.5, weight: .medium))
             Spacer()
             Button { store.refresh(userInitiated: true) } label: {
                 Image(systemName: "arrow.clockwise")
@@ -294,47 +286,6 @@ struct StatDot: View {
                 .shadow(color: count > 0 ? color.opacity(0.8) : .clear, radius: 2)
             Text("\(count) \(label)").foregroundStyle(count > 0 ? .primary : .secondary)
         }
-    }
-}
-
-// MARK: - Custom tab bar
-
-struct SegmentedTabBar: View {
-    @Binding var selection: IslandTab
-    @Namespace private var ns
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(IslandTab.allCases) { tab in
-                let isOn = tab == selection
-                Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { selection = tab }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: tab.symbolName).font(.system(size: 9, weight: .semibold))
-                        Text(tab.title).font(.system(size: 9.5, weight: .semibold))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    // .secondary read as nearly invisible against the dark backdrop —
-                    // a fixed white opacity keeps inactive tabs legible everywhere.
-                    .foregroundStyle(isOn ? .white : .white.opacity(0.55))
-                    .background {
-                        if isOn {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(.white.opacity(0.12))
-                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.white.opacity(0.10), lineWidth: 1))
-                                .matchedGeometryEffect(id: "tab", in: ns)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -557,20 +508,6 @@ struct AgentMark: View {
 
 // MARK: - Usage
 
-enum IslandTab: String, CaseIterable, Identifiable {
-    case usage, sessions, servers, routes
-    var id: String { rawValue }
-    var title: String { rawValue.capitalized }
-    var symbolName: String {
-        switch self {
-        case .usage: "gauge.with.dots.needle.67percent"
-        case .sessions: "rectangle.stack"
-        case .servers: "network"
-        case .routes: "folder"
-        }
-    }
-}
-
 struct UsageView: View {
     @EnvironmentObject private var store: AgentStore
 
@@ -694,234 +631,92 @@ struct MeterBar: View {
     }
 }
 
-struct AgentBadge: View {
-    let agent: AgentKind
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(agent.brand.opacity(0.16))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(agent.brand.opacity(0.30), lineWidth: 1))
-            AgentMark(agent: agent)
-                .frame(width: 15, height: 15)
-                .foregroundStyle(agent.brand)
-        }
-        .frame(width: 30, height: 30)
-    }
-}
+// MARK: - Now strip
 
-// MARK: - Sessions
-
-struct SessionsView: View {
+/// Replaces the old Sessions/Servers tabs: only what's live right now —
+/// active/attention sessions (store already sorts attention first), then
+/// listening servers. Idle and stale sessions are deliberately left out.
+struct NowStrip: View {
     @EnvironmentObject private var store: AgentStore
 
+    private var live: [SessionSummary] {
+        store.sessions.filter { $0.inferredState == .attention || $0.inferredState == .active }
+    }
+
     var body: some View {
-        if store.sessions.isEmpty {
-            EmptyStateView(symbolName: "rectangle.stack.badge.minus", title: "No sessions found",
-                           subtitle: "Watching local Claude and Codex session folders.")
+        if live.isEmpty && store.servers.isEmpty {
+            Text("Nothing running")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.35))
+                .frame(maxWidth: .infinity, minHeight: 22)
         } else {
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    ForEach(store.sessions) { SessionRow(session: $0) }
-                }
-                .padding(.bottom, 4)
-            }
-            .scrollIndicators(.never)
-        }
-    }
-}
-
-struct SessionRow: View {
-    let session: SessionSummary
-    @State private var expanded = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { expanded.toggle() }
-            } label: {
-                header
-            }
-            .buttonStyle(.plain)
-
-            if expanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    Divider().overlay(Theme.hairline)
-                    ForEach(session.events) { event in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("#\(event.sourceLine)")
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .frame(width: 38, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(event.title).font(.caption)
-                                if let detail = event.detail {
-                                    Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                        }
-                    }
-                }
-                .padding(.top, 8)
-            }
-        }
-        .padding(12)
-        .glassCard()
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            AgentBadge(agent: session.agent)
-            VStack(alignment: .leading, spacing: 3) {
+            ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    Text(session.projectName).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    StatePill(state: session.inferredState)
+                    ForEach(live) { SessionChip(session: $0) }
+                    ForEach(store.servers) { ServerChip(server: $0) }
                 }
-                Text(session.lastActivityText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(session.lastUpdated, style: .relative)
-                    .font(.system(size: 10, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-            }
-        }
-        .contentShape(Rectangle())
-    }
-}
-
-struct StatePill: View {
-    let state: InferredState
-    var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: state.symbolName).font(.system(size: 8, weight: .bold))
-            Text(state.displayName).font(.system(size: 9, weight: .semibold))
-        }
-        .foregroundStyle(state.tint)
-        .padding(.horizontal, 6).padding(.vertical, 2)
-        .background(state.tint.opacity(0.14), in: Capsule())
-    }
-}
-
-// MARK: - Servers
-
-struct ServersView: View {
-    @EnvironmentObject private var store: AgentStore
-
-    var body: some View {
-        if store.servers.isEmpty {
-            EmptyStateView(symbolName: "network.slash", title: "No local servers",
-                           subtitle: "Ports 3000-9999 are scanned read-only.")
-        } else {
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    ForEach(store.servers) { server in
-                        HStack(spacing: 10) {
-                            ZStack {
-                                Circle().fill(.green.opacity(0.15))
-                                Image(systemName: "network").font(.system(size: 12)).foregroundStyle(.green)
-                            }
-                            .frame(width: 30, height: 30)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(server.url.absoluteString).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                Text("\(server.processName) · pid \(server.pid)")
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                if let path = server.projectPath {
-                                    Text(path).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            IconAction(symbol: "doc.on.doc", help: "Copy URL") { store.copy(server.url.absoluteString) }
-                            IconAction(symbol: "safari", help: "Open URL") { store.openURL(server.url) }
-                        }
-                        .padding(12)
-                        .glassCard()
-                    }
-                }
-                .padding(.bottom, 4)
             }
             .scrollIndicators(.never)
         }
     }
 }
 
-// MARK: - Routes
-
-struct RoutesView: View {
+struct SessionChip: View {
     @EnvironmentObject private var store: AgentStore
+    let session: SessionSummary
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 8) {
-                ForEach(store.routes) { route in
-                    HStack(spacing: 10) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(route.exists ? route.agent.brand.opacity(0.16) : Color.white.opacity(0.05))
-                            Image(systemName: route.exists ? "folder.fill" : "questionmark.folder")
-                                .font(.system(size: 12))
-                                .foregroundStyle(route.exists ? route.agent.brand : .secondary)
-                        }
-                        .frame(width: 30, height: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(route.agent.displayName) \(route.label)")
-                                .font(.subheadline.weight(.semibold))
-                            Text(route.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        IconAction(symbol: route.exists ? "arrow.up.forward.app" : "eye.slash",
-                                   help: route.exists ? "Open in Finder" : "Path does not exist",
-                                   disabled: !route.exists) { store.openPath(route.path) }
-                    }
-                    .padding(12)
-                    .glassCard()
-                    .opacity(route.exists ? 1 : 0.55)
-                }
+        Button {
+            if let path = session.projectPath { store.openPath(path) }
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(session.inferredState.tint)
+                    .frame(width: 5, height: 5)
+                    .modifier(PulseIfActive(active: session.inferredState == .attention))
+                AgentMark(agent: session.agent)
+                    .frame(width: 10, height: 10)
+                    .foregroundStyle(session.agent.brand)
+                Text(session.projectName).lineLimit(1)
             }
-            .padding(.bottom, 4)
+            .chipStyle(stroke: session.inferredState == .attention ? session.inferredState.tint.opacity(0.6) : Theme.cardStroke)
         }
-        .scrollIndicators(.never)
+        .buttonStyle(.plain)
+        .help("\(session.inferredState.displayName) · \(session.lastActivityText)")
     }
 }
 
-struct IconAction: View {
-    let symbol: String
-    let help: String
-    var disabled: Bool = false
-    let action: () -> Void
+struct ServerChip: View {
+    @EnvironmentObject private var store: AgentStore
+    let server: LocalServer
+
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+        Button { store.openURL(server.url) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "network").font(.system(size: 8, weight: .semibold)).foregroundStyle(.green)
+                Text(":\(server.port)").monospacedDigit()
+                Text(server.processName).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+            }
+            .chipStyle(stroke: Theme.cardStroke)
         }
-        .buttonStyle(GlassIconButtonStyle())
-        .disabled(disabled)
-        .help(help)
+        .buttonStyle(.plain)
+        .help(server.projectPath ?? server.url.absoluteString)
     }
 }
 
-// MARK: - Empty state
+private extension View {
+    // Circular radius = half the 22pt height: a true pill. `Capsule()` rendered
+    // with visibly flat ends here.
+    static var pill: RoundedRectangle { RoundedRectangle(cornerRadius: 11, style: .circular) }
 
-struct EmptyStateView: View {
-    let symbolName: String
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                Circle().fill(.white.opacity(0.05)).frame(width: 64, height: 64)
-                Image(systemName: symbolName).font(.system(size: 26)).foregroundStyle(.secondary)
-            }
-            Text(title).font(.headline)
-            Text(subtitle)
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
+    func chipStyle(stroke: Color) -> some View {
+        font(.system(size: 9.5, weight: .semibold))
+            .fixedSize()
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Theme.cardFill, in: Self.pill)
+            .overlay(Self.pill.strokeBorder(stroke, lineWidth: 1))
+            .contentShape(Self.pill)
     }
 }
 

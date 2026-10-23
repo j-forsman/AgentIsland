@@ -76,6 +76,8 @@ struct SessionSummary: Identifiable, Hashable, Sendable {
     let tokenCount: Int?
     let eventCounts: [String: Int]
     let events: [ActivityEvent]
+    /// The session's working directory (cwd), when the JSONL records one.
+    var projectPath: String? = nil
 }
 
 struct ActivityEvent: Identifiable, Hashable, Sendable {

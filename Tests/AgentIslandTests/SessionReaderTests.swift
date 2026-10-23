@@ -54,6 +54,11 @@ final class SessionReaderTests: XCTestCase {
         XCTAssertEqual(ClaudeSessionReader().readSessions(root: missing, now: Date()).count, 0)
     }
 
+    func testWorktreeCwdUsesRepoName() {
+        XCTAssertEqual(SessionReaderSupport.readableProjectName(from: "/Users/me/dev/AzureAudit/.claude/worktrees/friendly-mcclintock-e9252b"), "AzureAudit")
+        XCTAssertEqual(SessionReaderSupport.readableProjectName(from: "/Users/me/dev/AgentIsland"), "AgentIsland")
+    }
+
     func testInferredStateThresholds() {
         let now = Date()
         XCTAssertEqual(SessionReaderSupport.inferredState(lastUpdated: now, now: now, hasAttention: false), .active)
