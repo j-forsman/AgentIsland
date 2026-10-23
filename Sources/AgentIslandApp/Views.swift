@@ -582,7 +582,7 @@ struct UsageView: View {
             .frame(maxWidth: .infinity)
             .padding(.bottom, 4)
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.never)   // .hidden still shows when System Settings says "always show scroll bars"
     }
 }
 
@@ -725,7 +725,7 @@ struct SessionsView: View {
                 }
                 .padding(.bottom, 4)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
         }
     }
 }
@@ -844,7 +844,7 @@ struct ServersView: View {
                 }
                 .padding(.bottom, 4)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
         }
     }
 }
@@ -884,7 +884,7 @@ struct RoutesView: View {
             }
             .padding(.bottom, 4)
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.never)
     }
 }
 
