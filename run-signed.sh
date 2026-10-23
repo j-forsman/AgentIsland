@@ -16,7 +16,6 @@
 # "Apple Development" entry's hash below.
 set -e
 DEFAULT_IDENTITY="YOUR_IDENTITY_HASH"
-BINARY=".build/arm64-apple-macosx/debug/AgentIsland"
 APP=".build/AgentIsland.app"
 
 mkdir -p .build/cache/clang .build/cache/swiftpm
@@ -24,6 +23,10 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.build/cache/clang"
 export SWIFTPM_HOME="$PWD/.build/cache/swiftpm"
 
 swift build --disable-sandbox
+# Ask SwiftPM where it put the binary — the path changed between toolchains
+# (.build/arm64-apple-macosx/debug → .build/out/Products/Debug), and a
+# hardcoded one silently kept shipping a stale build.
+BINARY="$(swift build --disable-sandbox --show-bin-path)/AgentIsland"
 
 IDENTITY="${AGENTISLAND_CODESIGN_IDENTITY:-}"
 if [ -z "$IDENTITY" ] && security find-identity -v -p codesigning | grep -q "$DEFAULT_IDENTITY"; then
