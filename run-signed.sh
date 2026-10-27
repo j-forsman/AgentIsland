@@ -11,11 +11,10 @@
 # ID stays constant across rebuilds) fixes that: approve the prompt once, and it
 # stays approved for future builds too.
 #
-# If this identity stops matching (e.g. it expired or you're on a different
-# Mac), run `security find-identity -v -p codesigning` and swap in your own
-# "Apple Development" entry's hash below.
+# Uses the first "Apple Development" identity in your keychain. To pick a
+# specific one, set AGENTISLAND_CODESIGN_IDENTITY to its hash from
+# `security find-identity -v -p codesigning`. With none, falls back to ad-hoc.
 set -e
-DEFAULT_IDENTITY="YOUR_IDENTITY_HASH"
 APP=".build/AgentIsland.app"
 
 mkdir -p .build/cache/clang .build/cache/swiftpm
@@ -29,9 +28,6 @@ swift build --disable-sandbox
 BINARY="$(swift build --disable-sandbox --show-bin-path)/AgentIsland"
 
 IDENTITY="${AGENTISLAND_CODESIGN_IDENTITY:-}"
-if [ -z "$IDENTITY" ] && security find-identity -v -p codesigning | grep -q "$DEFAULT_IDENTITY"; then
-  IDENTITY="$DEFAULT_IDENTITY"
-fi
 if [ -z "$IDENTITY" ]; then
   IDENTITY="$(security find-identity -v -p codesigning | awk -F '"' '/Apple Development/ { print $2; exit }')"
 fi

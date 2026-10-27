@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to AI coding agents (Claude Code, Codex) when working with code in this repository. `AGENTS.md` is a symlink to this file.
 
 ## Commands
 
@@ -26,13 +26,19 @@ that observes Codex and Claude Code sessions, mostly by **reading their local
 files read-only**. It never installs hooks, writes to agent folders, approves
 permissions, or stops servers.
 
-The one deliberate exception: fetching Claude's real usage percentage calls
-Anthropic's API using the OAuth token Claude Code already stores in the
-`Claude Code-credentials` Keychain item (`ClaudeUsageClient.swift`), refreshing
-and writing back that token when expired so Claude Code's own login stays
-valid. Every other network-shaped path (Codex's real app icon) reads a file
-already on disk — it does not fetch anything. Keep any change inside this
-boundary; if you add a new network call, document it here.
+The two deliberate exceptions are the live usage fetches, both undocumented
+internal endpoints (see the README disclaimer):
+
+- `ClaudeUsageClient.swift` calls Anthropic's `api/oauth/usage` using the OAuth
+  token Claude Code already stores in the `Claude Code-credentials` Keychain
+  item, refreshing and writing back that token when expired so Claude Code's
+  own login stays valid.
+- `CodexUsageClient.swift` calls `chatgpt.com/backend-api/wham/usage` using the
+  token the Codex CLI stores in `~/.codex/auth.json` (read only).
+
+Every other network-shaped path (Codex's real app icon) reads a file already
+on disk — it does not fetch anything. Keep any change inside this boundary; if
+you add a new network call, document it here and in the README.
 
 ## Architecture
 
@@ -60,13 +66,13 @@ disk/network → `RefreshEngine` → `AgentStore` → SwiftUI views.
     inferred-state thresholds, attention-word detection, project-name derivation.
   - `UsageReader` produces the two `UsageSnapshot`s (one per agent). Claude
     prefers the live percentage from `ClaudeUsageClient` and falls back to
-    daily token totals from `stats-cache.json`; Codex prefers `rate_limits`
-    from recent session payloads (cached by newest-file mtime) and falls back
-    to summing local session tokens.
-  - `ClaudeUsageClient` (an `actor`) reads/refreshes the Keychain OAuth token
-    and calls `api/oauth/usage` for Claude's real 5h/weekly percentage — the
-    one network path in the app. Result is cached ~45s and fails soft to the
-    last good value.
+    daily token totals from `stats-cache.json`; Codex prefers the live
+    percentage from `CodexUsageClient`, then `rate_limits` from recent session
+    payloads (cached by newest-file mtime), then summing local session tokens.
+  - `ClaudeUsageClient` / `CodexUsageClient` (both `actor`s) are the app's two
+    network paths: they read the agent's stored token and fetch the real
+    5h/weekly percentage. Results are cached ~45s and fail soft to the last
+    good value; a 429 sets a persisted backoff.
   - `LocalServerScanner` shells out to `/usr/sbin/lsof` to find LISTEN sockets on
     ports 3000–9999 and resolves each PID's cwd.
   - `QuickRoutes` builds static Finder shortcuts into the agent config folders.
