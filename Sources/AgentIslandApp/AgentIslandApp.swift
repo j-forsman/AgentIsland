@@ -18,6 +18,8 @@ struct AgentIslandApp: App {
             RenderPreview.runLive(dir: dir)
             exit(0)
         }
+        // Don't let macOS reopen the Settings window after reboot/relaunch.
+        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
         // Hand the shared store to the delegate now — there's no MenuBarExtra
         // .onAppear to do this handoff anymore, so it must happen here.
         appDelegate.store = store
@@ -101,6 +103,7 @@ final class SettingsWindowController {
         window.title = "AgentIsland Settings"
         window.contentView = NSHostingView(rootView: content)
         window.isReleasedWhenClosed = false
+        window.isRestorable = false
         window.center()
     }
 
