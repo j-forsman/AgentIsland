@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -138,9 +139,15 @@ final class IslandWindowController {
     // The window is one fixed size for its whole lifetime — see setExpanded's
     // comment for why. +20 gives slack for the shape's shadow/stroke to bleed
     // past the exact content frame without being clipped.
-    private var windowSize: NSSize { NSSize(width: IslandMetrics.expanded.width + 20, height: IslandMetrics.expanded.height + 20) }
+    private var windowSize: NSSize {
+        let expanded = IslandMetrics.expanded(oneSided: oneSided)
+        return NSSize(width: expanded.width + 20, height: expanded.height + 20)
+    }
     /// Visible collapsed island (the notch-wrapping content) — the hover/click hit area.
-    private var collapsedContent: NSSize { IslandMetrics.compact }
+    private var collapsedContent: NSSize { IslandMetrics.compact(oneSided: oneSided) }
+    /// Codex disabled → Claude-only island left of the notch (see IslandMetrics).
+    private var oneSided = false
+    private var settingsObserver: AnyCancellable?
     private var collapseWorkItem: DispatchWorkItem?
     private var trackingTimer: Timer?
     private var isExpanded = false
@@ -178,6 +185,16 @@ final class IslandWindowController {
         window.acceptsMouseMovedEvents = true
         startHoverPolling()
         observeScreenChanges()
+        // @Published emits the current value on subscribe, so this also sets the initial state.
+        settingsObserver = store?.$settings
+            .map { !$0.codexEnabled }
+            .removeDuplicates()
+            .sink { [weak self] oneSided in
+                MainActor.assumeIsolated {
+                    self?.oneSided = oneSided
+                    self?.reposition()
+                }
+            }
     }
 
     func show() {
@@ -228,7 +245,7 @@ final class IslandWindowController {
         guard let screen = NSScreen.island else { return }
         let frame = screen.frame
         let size = windowSize
-        let x = frame.midX - size.width / 2
+        let x = frame.midX + IslandMetrics.centerOffset(oneSided: oneSided) - size.width / 2
         let y = frame.maxY - size.height           // flush to the top edge
         window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
     }
@@ -248,7 +265,7 @@ final class IslandWindowController {
         guard let screen = NSScreen.island else { return .zero }
         let f = screen.frame
         return NSRect(
-            x: f.midX - collapsedContent.width / 2,
+            x: f.midX + IslandMetrics.centerOffset(oneSided: oneSided) - collapsedContent.width / 2,
             y: f.maxY - collapsedContent.height,
             width: collapsedContent.width,
             height: collapsedContent.height

@@ -69,7 +69,7 @@ enum RenderPreview {
         let shape = NotchShape(topRadius: 14, bottomRadius: 24)
         return IslandContentView(isExpanded: true, compact: false)
             .environmentObject(store)
-            .frame(width: IslandMetrics.expanded.width, height: IslandMetrics.expanded.height)
+            .frame(width: IslandMetrics.expanded(oneSided: false).width, height: IslandMetrics.expanded(oneSided: false).height)
             .clipShape(shape)
             .overlay { shape.stroke(.white.opacity(0.14), lineWidth: 1) }
             .padding(24)
@@ -128,7 +128,7 @@ enum RenderPreview {
         let content = IslandRootView().environmentObject(store)
         let hosting = NSHostingView(rootView: content)
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: IslandMetrics.expanded.width + 24, height: IslandMetrics.expanded.height + 24),
+            contentRect: NSRect(x: 0, y: 0, width: IslandMetrics.expanded(oneSided: !store.settings.codexEnabled).width + 24, height: IslandMetrics.expanded(oneSided: false).height + 24),
             styleMask: [.borderless], backing: .buffered, defer: false
         )
         panel.contentView = hosting

@@ -103,13 +103,29 @@ enum IslandMetrics {
     static let expandedTopRadius: CGFloat = 14
 
     static var notch: CGSize { (NSScreen.island ?? NSScreen.main)?.islandNotchSize ?? CGSize(width: 200, height: 32) }
-    static var compact: CGSize { CGSize(width: notch.width + compactSide * 2, height: notch.height) }
+    // One-sided = Codex disabled: only the Claude side left of the notch remains.
+    // Alone, the Claude side gets extra room on its outer edge — at plain
+    // compactSide the "CLAUDE" label touched the shoulder curve.
+    static func leadingSide(oneSided: Bool) -> CGFloat { oneSided ? compactSide + 14 : compactSide }
+    // Alone, the right side is just the shoulder fillet: NotchShape insets its
+    // wall by topRadius, so this puts the wall exactly on the notch's right edge
+    // (expanded keeps that alignment via the radius compensation below).
+    static func trailingSide(oneSided: Bool) -> CGFloat { oneSided ? compactTopRadius : compactSide }
+    static func compact(oneSided: Bool) -> CGSize {
+        CGSize(width: notch.width + leadingSide(oneSided: oneSided) + trailingSide(oneSided: oneSided), height: notch.height)
+    }
+    /// How far the island's centre sits from the screen centre. A one-sided
+    /// island is shifted left so the notch stays at its right edge, in both
+    /// collapsed and expanded states (they share this centre).
+    static func centerOffset(oneSided: Bool) -> CGFloat {
+        oneSided ? (trailingSide(oneSided: true) - leadingSide(oneSided: true)) / 2 : 0
+    }
     // Compensated so the *visible* shape is the same width as the collapsed
     // pill, not just the frame — matching frame widths alone still left the
     // expanded panel looking about 12pt narrower, because its bigger top
     // radius (14 vs 8) ate further into each side wall.
-    static var expanded: CGSize {
-        CGSize(width: compact.width - 2 * compactTopRadius + 2 * expandedTopRadius, height: 222)
+    static func expanded(oneSided: Bool) -> CGSize {
+        CGSize(width: compact(oneSided: oneSided).width - 2 * compactTopRadius + 2 * expandedTopRadius, height: 222)
     }
 }
 
@@ -161,12 +177,12 @@ struct IslandRootView: View {
             bottomRadius: isExpanded ? 24 : 13
         )
 
+        let oneSided = !store.settings.codexEnabled
+        let size = isExpanded ? IslandMetrics.expanded(oneSided: oneSided) : IslandMetrics.compact(oneSided: oneSided)
+
         IslandContentView(isExpanded: isExpanded, compact: false)
             .environmentObject(store)
-            .frame(
-                width: isExpanded ? IslandMetrics.expanded.width : IslandMetrics.compact.width,
-                height: isExpanded ? IslandMetrics.expanded.height : IslandMetrics.compact.height
-            )
+            .frame(width: size.width, height: size.height)
             .background {
                 // Solid black in both states — a frosted-glass background let the
                 // desktop wallpaper bleed through, and a navy-tinted fill (the old
@@ -300,10 +316,14 @@ struct CollapsedPillView: View {
     var body: some View {
         HStack(spacing: 0) {
             CompactAgentView(agent: .claude, snapshot: snapshot(for: .claude), leadingRegion: true)
-                .frame(width: IslandMetrics.compactSide)
+                .frame(width: IslandMetrics.leadingSide(oneSided: !store.settings.codexEnabled))
             Color.clear.frame(width: IslandMetrics.notch.width)   // the physical notch
-            CompactAgentView(agent: .codex, snapshot: snapshot(for: .codex), leadingRegion: false)
-                .frame(width: IslandMetrics.compactSide)
+            if store.settings.codexEnabled {
+                CompactAgentView(agent: .codex, snapshot: snapshot(for: .codex), leadingRegion: false)
+                    .frame(width: IslandMetrics.compactSide)
+            } else {
+                Color.clear.frame(width: IslandMetrics.trailingSide(oneSided: true))
+            }
         }
         .frame(height: IslandMetrics.notch.height)
         .foregroundStyle(.white)
