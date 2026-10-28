@@ -47,7 +47,10 @@ hands the same input on to it, so it keeps working:
 ```
 
 The numbers update whenever Claude Code gets a response, so they can lag usage
-from claude.ai until your next Claude Code message. A window that has passed
+from claude.ai until your next Claude Code message. Only terminal Claude Code
+sessions (including IDE terminals) run the status line — the Claude desktop
+app's Code tab doesn't, so if you mostly work there, the numbers only move
+when you next use Claude Code in a terminal. A window that has passed
 its reset time shows as 0%. Without the script, AgentIsland shows daily token
 counts from `~/.claude/stats-cache.json` instead.
 
