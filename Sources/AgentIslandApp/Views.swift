@@ -264,24 +264,31 @@ struct ExpandedHeader: View {
     @EnvironmentObject private var store: AgentStore
 
     var body: some View {
+        let oneSided = !store.settings.codexEnabled
         HStack(spacing: 8) {
-            ZStack {
-                Circle().fill(
-                    LinearGradient(colors: [.orange.opacity(0.35), .teal.opacity(0.30)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                )
-                Image(systemName: "sparkles")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
+            // One-sided, only ~95pt is left of the notch — the decorative badge
+            // doesn't fit alongside the count and the refresh button.
+            if !oneSided {
+                ZStack {
+                    Circle().fill(
+                        LinearGradient(colors: [.orange.opacity(0.35), .teal.opacity(0.30)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 24, height: 24)
+                .overlay(Circle().stroke(.white.opacity(0.15), lineWidth: 1))
             }
-            .frame(width: 24, height: 24)
-            .overlay(Circle().stroke(.white.opacity(0.15), lineWidth: 1))
 
             // No "AgentIsland" title — it sat in the notch shoulder's clip zone
             // and there's nowhere in a 400pt-wide panel it reads as necessary.
             // No total session count either — it landed under the notch.
             StatDot(color: .green, count: store.activeSessionCount, label: "active")
                 .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
             Spacer()
             Button { store.refresh(userInitiated: true) } label: {
                 Image(systemName: "arrow.clockwise")
@@ -292,7 +299,7 @@ struct ExpandedHeader: View {
         // One-sided, the panel's right edge is the notch's right edge, so the
         // header's trailing end (the refresh button) sat under the notch.
         // +4: the inner content edge is 2pt inside the notch, plus a 2pt gap.
-        .padding(.trailing, store.settings.codexEnabled ? 0 : IslandMetrics.notch.width + 4)
+        .padding(.trailing, oneSided ? IslandMetrics.notch.width + 4 : 0)
     }
 }
 
