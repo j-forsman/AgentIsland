@@ -135,4 +135,8 @@ struct AgentIslandSettings: Equatable, Sendable {
     var launchAtLoginEnabled = false
     var codexRoot: String = NSString(string: "~/.codex").expandingTildeInPath
     var claudeRoot: String = NSString(string: "~/.claude").expandingTildeInPath
+    /// Written by claude-statusline.sh (see README); not user-editable.
+    var claudeStatusLineFile: String = NSString(string: "~/.agentisland/claude-rate-limits.json").expandingTildeInPath
+    /// Opt-in: fetch Claude usage with Claude Code's login token (ClaudeUsageClient).
+    var claudeLiveUsageEnabled = false
 }

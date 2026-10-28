@@ -763,6 +763,13 @@ struct SettingsView: View {
                 TextField("Codex root", text: Binding(get: { store.settings.codexRoot }, set: { store.settings.codexRoot = NSString(string: $0).expandingTildeInPath }))
                 Toggle("Claude", isOn: Binding(get: { store.settings.claudeEnabled }, set: { store.settings.claudeEnabled = $0 }))
                 TextField("Claude root", text: Binding(get: { store.settings.claudeRoot }, set: { store.settings.claudeRoot = NSString(string: $0).expandingTildeInPath }))
+                Toggle(
+                    "Live Claude usage via Claude Code's login token",
+                    isOn: Binding(get: { store.settings.claudeLiveUsageEnabled }, set: { store.settings.claudeLiveUsageEnabled = $0 })
+                )
+                Text("Off: usage comes from claude-statusline.sh (see README), no token needed. On: also updates while Claude Code is idle, but needs Keychain access to your Claude login.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Local servers") {
                 Toggle("Scan ports 3000-9999", isOn: Binding(get: { store.settings.serversEnabled }, set: { store.settings.serversEnabled = $0 }))

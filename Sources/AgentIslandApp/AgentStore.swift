@@ -178,6 +178,7 @@ final class AgentStore: ObservableObject {
         let defaults = UserDefaults.standard
         defaults.set(settings.codexEnabled, forKey: "codexEnabled")
         defaults.set(settings.claudeEnabled, forKey: "claudeEnabled")
+        defaults.set(settings.claudeLiveUsageEnabled, forKey: "claudeLiveUsageEnabled")
         defaults.set(settings.serversEnabled, forKey: "serversEnabled")
         defaults.set(settings.quotaWarningsEnabled, forKey: "quotaWarningsEnabled")
         defaults.set(settings.launchAtLoginEnabled, forKey: "launchAtLoginEnabled")
@@ -194,6 +195,7 @@ final class AgentStore: ObservableObject {
         if defaults.object(forKey: "claudeEnabled") != nil {
             settings.claudeEnabled = defaults.bool(forKey: "claudeEnabled")
         }
+        settings.claudeLiveUsageEnabled = defaults.bool(forKey: "claudeLiveUsageEnabled")
         if defaults.object(forKey: "serversEnabled") != nil {
             settings.serversEnabled = defaults.bool(forKey: "serversEnabled")
         }
@@ -273,7 +275,7 @@ actor RefreshEngine {
         }
         tick &+= 1
 
-        let claudeLive: ClaudeUsageClient.UsageResult? = settings.claudeEnabled
+        let claudeLive: ClaudeUsageClient.UsageResult? = settings.claudeEnabled && settings.claudeLiveUsageEnabled
             ? await claudeClient.usage(bypassBackoff: userInitiated) : nil
         let codexLive: CodexUsageClient.UsageResult? = settings.codexEnabled
             ? await codexClient.usage(bypassBackoff: userInitiated) : nil

@@ -26,10 +26,16 @@ that observes Codex and Claude Code sessions, mostly by **reading their local
 files read-only**. It never installs hooks, writes to agent folders, approves
 permissions, or stops servers.
 
-The two deliberate exceptions are the live usage fetches, both undocumented
+Claude's usage comes by default from `claude-statusline.sh`, a status line
+command the user adds to `~/.claude/settings.json` themselves: it saves the
+`rate_limits` Claude Code passes it to `~/.agentisland/claude-rate-limits.json`,
+which `UsageReader` reads. No token involved.
+
+The deliberate exceptions are the live usage fetches, both undocumented
 internal endpoints (see the README disclaimer):
 
-- `ClaudeUsageClient.swift` calls Anthropic's `api/oauth/usage` using the OAuth
+- `ClaudeUsageClient.swift` (opt-in, off by default via
+  `claudeLiveUsageEnabled`) calls Anthropic's `api/oauth/usage` using the OAuth
   token Claude Code already stores in the `Claude Code-credentials` Keychain
   item, refreshing and writing back that token when expired so Claude Code's
   own login stays valid.
@@ -65,12 +71,12 @@ disk/network → `RefreshEngine` → `AgentStore` → SwiftUI views.
     `SessionReaderSupport` enum: file enumeration, tailing the last N lines,
     inferred-state thresholds, attention-word detection, project-name derivation.
   - `UsageReader` produces the two `UsageSnapshot`s (one per agent). Claude
-    prefers the live percentage from `ClaudeUsageClient` and falls back to
-    daily token totals from `stats-cache.json`; Codex prefers the live
+    prefers the live percentage from `ClaudeUsageClient` when opted in, then
+    the status line file, then daily token totals from `stats-cache.json`; Codex prefers the live
     percentage from `CodexUsageClient`, then `rate_limits` from recent session
     payloads (cached by newest-file mtime), then summing local session tokens.
-  - `ClaudeUsageClient` / `CodexUsageClient` (both `actor`s) are the app's two
-    network paths: they read the agent's stored token and fetch the real
+  - `ClaudeUsageClient` (opt-in) / `CodexUsageClient` (both `actor`s) are the
+    app's two network paths: they read the agent's stored token and fetch the real
     5h/weekly percentage. Results are cached ~45s and fail soft to the last
     good value; a 429 sets a persisted backoff.
   - `LocalServerScanner` shells out to `/usr/sbin/lsof` to find LISTEN sockets on

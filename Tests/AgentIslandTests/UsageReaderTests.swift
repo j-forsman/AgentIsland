@@ -20,6 +20,7 @@ final class UsageReaderTests: XCTestCase {
 
         var settings = AgentIslandSettings()
         settings.claudeRoot = temp.path
+        settings.claudeStatusLineFile = temp.appendingPathComponent("missing.json").path
         settings.codexEnabled = false
 
         let now = ISO8601DateFormatter().date(from: "2026-07-01T15:00:00Z")!
@@ -32,6 +33,28 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertNil(snapshots[0].limitTokens)                 // no fabricated limit
         XCTAssertNil(snapshots[0].progress)                    // → no fake percentage
         XCTAssertEqual(snapshots[0].resetText, "today")
+    }
+
+    func testClaudeStatusLineFileProducesPlanPercentages() throws {
+        let temp = try makeTempDirectory()
+        let file = temp.appendingPathComponent("claude-rate-limits.json")
+        // 5h window already reset at `now`; weekly still running.
+        try """
+        {"five_hour":{"used_percentage":91.6,"resets_at":1782900000},"seven_day":{"used_percentage":41.2,"resets_at":1783400000}}
+        """.write(to: file, atomically: true, encoding: .utf8)
+
+        var settings = AgentIslandSettings()
+        settings.claudeStatusLineFile = file.path
+        settings.codexEnabled = false
+
+        let snapshots = UsageReader().snapshots(settings: settings, sessions: [], now: Date(timeIntervalSince1970: 1782950000))
+
+        XCTAssertEqual(snapshots.count, 1)
+        XCTAssertEqual(snapshots[0].sourceText, "status line")
+        XCTAssertEqual(snapshots[0].usedTokens, 0)              // reset window → 0%, not a stale 92%
+        XCTAssertEqual(snapshots[0].limitTokens, 100)
+        XCTAssertEqual(snapshots[0].secondaryUsedTokens, 41)
+        XCTAssertEqual(snapshots[0].secondaryResetText, "resets in 5d 5h")
     }
 
     func testClaudeLoginExpiredShowsLoginHintNotTokens() {

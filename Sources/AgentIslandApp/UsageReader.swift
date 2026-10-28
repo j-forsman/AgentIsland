@@ -18,11 +18,13 @@ final class UsageReader {
                     resetText: "Claude login expired – run claude /login",
                     sourceText: "login expired", updatedAt: now
                 ))
-            } else if let result = claudeLive, result.live != nil || result.rateLimitedUntil != nil {
-                // Either real data (fresh or cached) or an active rate-limit — both
-                // belong on the live-style card. Only a *different* kind of failure
-                // (no cache, not rate-limited) falls back to local token counts.
+            } else if let result = claudeLive, result.live != nil {
+                // Real data (fresh, or cached while rate-limited) from the opt-in live fetch.
                 snapshots.append(claudeLiveSnapshot(live: result.live, rateLimitedUntil: result.rateLimitedUntil, now: now))
+            } else if let statusLine = claudeStatusLineSnapshot(path: settings.claudeStatusLineFile, now: now) {
+                snapshots.append(statusLine)
+            } else if let retryAt = claudeLive?.rateLimitedUntil {
+                snapshots.append(claudeLiveSnapshot(live: nil, rateLimitedUntil: retryAt, now: now))
             } else {
                 snapshots.append(claudeSnapshot(root: settings.claudeRoot, sessions: sessions, now: now))
             }
@@ -81,6 +83,40 @@ final class UsageReader {
             sourceText: rateLimitedUntil != nil ? "rate limited" : "plan usage",
             updatedAt: now
         )
+    }
+
+    /// Plan limits Claude Code itself hands its status line command, saved to
+    /// disk by `claude-statusline.sh` — the default source, no login token
+    /// involved. The file only updates while Claude Code gets responses, so a
+    /// window whose `resets_at` has passed is shown as reset (0%) rather than
+    /// its last, now-wrong, percentage.
+    private func claudeStatusLineSnapshot(path: String, now: Date) -> UsageSnapshot? {
+        let url = URL(fileURLWithPath: path)
+        guard let data = try? Data(contentsOf: url),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        let fiveHour = statusLineWindow(object["five_hour"], minutes: 300, now: now)
+        let weekly = statusLineWindow(object["seven_day"], minutes: 10_080, now: now)
+        guard fiveHour != nil || weekly != nil else { return nil }
+
+        return UsageSnapshot(
+            agent: .claude,
+            title: "5h limit",
+            usedTokens: fiveHour?.percent,
+            limitTokens: fiveHour != nil ? 100 : nil,
+            secondaryUsedTokens: weekly?.percent,
+            secondaryLabel: "weekly",
+            resetText: fiveHour?.resetText ?? "no 5h data yet",
+            secondaryResetText: weekly?.resetText,
+            sourceText: "status line",
+            updatedAt: SessionReaderSupport.modificationDate(for: url)
+        )
+    }
+
+    private func statusLineWindow(_ value: Any?, minutes: Int, now: Date) -> (percent: Int, resetText: String)? {
+        guard let window = value as? [String: Any], let percent = doublePercent(window["used_percentage"]) else { return nil }
+        let resetsAt = epochDate(window["resets_at"])
+        if let resetsAt, resetsAt <= now { return (0, "reset — no Claude Code use since") }
+        return (Int(percent.rounded()), Self.resetText(resetsAt, now: now, window: minutes))
     }
 
     private func claudeSnapshot(root: String, sessions: [SessionSummary], now: Date) -> UsageSnapshot {
