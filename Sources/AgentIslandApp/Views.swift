@@ -289,6 +289,10 @@ struct ExpandedHeader: View {
             .buttonStyle(GlassIconButtonStyle(size: 22))
             .help("Refresh")
         }
+        // One-sided, the panel's right edge is the notch's right edge, so the
+        // header's trailing end (the refresh button) sat under the notch.
+        // +4: the inner content edge is 2pt inside the notch, plus a 2pt gap.
+        .padding(.trailing, store.settings.codexEnabled ? 0 : IslandMetrics.notch.width + 4)
     }
 }
 
