@@ -28,11 +28,12 @@ struct AgentIslandApp: App {
 
     var body: some Scene {
         // No menu bar item — the island itself is the whole UI. Settings/Quit
-        // live in a right-click menu on the island (see IslandRootView).
-        Settings {
-            SettingsView()
-                .environmentObject(store)
-                .frame(width: 520)
+        // live in a right-click menu on the island (see IslandRootView), and
+        // Settings opens via SettingsWindowController. App needs some scene;
+        // a hidden MenuBarExtra is one with no window. A Settings scene here
+        // got opened by SwiftUI on every launch from the login LaunchAgent.
+        MenuBarExtra("AgentIsland", isInserted: .constant(false)) {
+            EmptyView()
         }
     }
 }
