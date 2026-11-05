@@ -29,7 +29,9 @@ BINARY="$(swift build --disable-sandbox --show-bin-path)/AgentIsland"
 
 IDENTITY="${AGENTISLAND_CODESIGN_IDENTITY:-}"
 if [ -z "$IDENTITY" ]; then
-  IDENTITY="$(security find-identity -v -p codesigning | awk -F '"' '/Apple Development/ { print $2; exit }')"
+  # The hash, not the name: a duplicate cert with the same name makes codesign
+  # fail as "ambiguous", which aborted this script before relaunching.
+  IDENTITY="$(security find-identity -v -p codesigning | awk '/Apple Development/ { print $2; exit }')"
 fi
 if [ -z "$IDENTITY" ]; then
   IDENTITY="-"
