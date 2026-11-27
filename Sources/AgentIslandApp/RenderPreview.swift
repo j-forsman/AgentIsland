@@ -40,6 +40,18 @@ enum RenderPreview {
         save(compactIsland(claude: claudeNormal, codex: codexWarn), "compact_normal.png", dir)
         save(compactIsland(claude: claudeCritical, codex: codexFull), "compact_critical.png", dir)
 
+        // Live usage on, but Claude Code is signed out (UsageReader's claudeLoginSnapshot).
+        let signedOut = ClaudeUsageClient.LoginProblem.signedOut
+        let claudeSignedOut = UsageSnapshot(
+            agent: .claude, title: "5h limit",
+            usedTokens: nil, limitTokens: nil,
+            secondaryUsedTokens: nil, secondaryLabel: nil,
+            resetText: signedOut.hint, sourceText: signedOut.label, updatedAt: nil
+        )
+        save(compactIsland(claude: claudeSignedOut, codex: codexWarn), "compact_signed_out.png", dir)
+        // White foreground, as IslandContentView gives the real panel.
+        save(UsageHeroCard(snapshot: claudeSignedOut).padding(16).frame(width: 340).background(AppBackdrop()).foregroundStyle(.white), "card_signed_out.png", dir)
+
         let cards = HStack(spacing: 12) {
             UsageHeroCard(snapshot: claudeNormal)
             UsageHeroCard(snapshot: codexFull)

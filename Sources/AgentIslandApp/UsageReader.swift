@@ -11,13 +11,20 @@ final class UsageReader {
     ) -> [UsageSnapshot] {
         var snapshots: [UsageSnapshot] = []
         if settings.claudeEnabled {
+            let loginProblem = claudeLive?.loginProblem
             if let result = claudeLive, result.live != nil {
                 // Real data (fresh, or cached while rate-limited) from the opt-in live fetch.
                 snapshots.append(claudeLiveSnapshot(live: result.live, rateLimitedUntil: result.rateLimitedUntil, now: now))
-            } else if let statusLine = claudeStatusLineSnapshot(path: settings.claudeStatusLineFile, now: now) {
+            } else if let statusLine = claudeStatusLineSnapshot(
+                path: settings.claudeStatusLineFile, now: now, requireCurrentWindow: loginProblem != nil
+            ) {
+                // Token-free data still beats a login message, but only while a
+                // window is current: an all-reset file would just show 0%.
                 snapshots.append(statusLine)
             } else if let retryAt = claudeLive?.rateLimitedUntil {
                 snapshots.append(claudeLiveSnapshot(live: nil, rateLimitedUntil: retryAt, now: now))
+            } else if let loginProblem {
+                snapshots.append(claudeLoginSnapshot(loginProblem))
             } else {
                 snapshots.append(claudeSnapshot(root: settings.claudeRoot, sessions: sessions, now: now))
             }
@@ -91,13 +98,14 @@ final class UsageReader {
     /// involved. The file only updates while Claude Code gets responses, so a
     /// window whose `resets_at` has passed is shown as reset (0%) rather than
     /// its last, now-wrong, percentage.
-    private func claudeStatusLineSnapshot(path: String, now: Date) -> UsageSnapshot? {
+    private func claudeStatusLineSnapshot(path: String, now: Date, requireCurrentWindow: Bool = false) -> UsageSnapshot? {
         let url = URL(fileURLWithPath: path)
         guard let data = SessionReaderSupport.readRegularFile(at: url, maxBytes: 64 * 1024),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         let fiveHour = statusLineWindow(object["five_hour"], minutes: 300, now: now)
         let weekly = statusLineWindow(object["seven_day"], minutes: 10_080, now: now)
         guard fiveHour != nil || weekly != nil else { return nil }
+        if requireCurrentWindow, fiveHour?.isCurrent != true, weekly?.isCurrent != true { return nil }
 
         return UsageSnapshot(
             agent: .claude,
@@ -113,11 +121,27 @@ final class UsageReader {
         )
     }
 
-    private func statusLineWindow(_ value: Any?, minutes: Int, now: Date) -> (percent: Int, resetText: String)? {
+    private func statusLineWindow(_ value: Any?, minutes: Int, now: Date) -> (percent: Int, resetText: String, isCurrent: Bool)? {
         guard let window = value as? [String: Any], let percent = doublePercent(window["used_percentage"]) else { return nil }
         let resetsAt = epochDate(window["resets_at"])
-        if let resetsAt, resetsAt <= now { return (0, "reset — no Claude Code use since") }
-        return (JSONHelpers.clampedInt(percent.rounded()), Self.resetText(resetsAt, now: now, window: minutes))
+        if let resetsAt, resetsAt <= now { return (0, "reset — no Claude Code use since", false) }
+        return (JSONHelpers.clampedInt(percent.rounded()), Self.resetText(resetsAt, now: now, window: minutes), true)
+    }
+
+    /// Live usage is on but has no token to fetch with, and nothing else is
+    /// current: say why, and what fixes it, instead of an empty card.
+    private func claudeLoginSnapshot(_ problem: ClaudeUsageClient.LoginProblem) -> UsageSnapshot {
+        UsageSnapshot(
+            agent: .claude,
+            title: "5h limit",
+            usedTokens: nil,
+            limitTokens: nil,
+            secondaryUsedTokens: nil,
+            secondaryLabel: nil,
+            resetText: problem.hint,
+            sourceText: problem.label,
+            updatedAt: nil
+        )
     }
 
     private func claudeSnapshot(root: String, sessions: [SessionSummary], now: Date) -> UsageSnapshot {

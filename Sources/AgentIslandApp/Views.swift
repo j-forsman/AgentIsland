@@ -371,6 +371,11 @@ struct CompactAgentView: View {
     // otherwise renders as a bare "--" indistinguishable from "broken". This
     // reuses the sourceText UsageReader already sets rather than adding a field.
     private var isRateLimited: Bool { snapshot?.sourceText == "rate limited" }
+    // Live usage on, but no usable login token (UsageReader's claudeLoginSnapshot):
+    // a key says "sign in" where a bare "--" read as broken.
+    private var needsLogin: Bool {
+        ClaudeUsageClient.LoginProblem.allCases.contains { $0.label == snapshot?.sourceText }
+    }
 
     var body: some View {
         HStack(spacing: 7) {
@@ -393,9 +398,9 @@ struct CompactAgentView: View {
                 AgentMark(agent: agent)
                     .frame(width: 12, height: 12)
                     .foregroundStyle(agent.brand)
-            } else if isRateLimited {
+            } else if isRateLimited || needsLogin {
                 Circle().fill(Severity.warn.opacity(0.16))
-                Image(systemName: "clock.arrow.circlepath")
+                Image(systemName: needsLogin ? "key.fill" : "clock.arrow.circlepath")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Severity.warn)
             } else {
@@ -429,6 +434,7 @@ struct CompactAgentView: View {
         if let progress = snapshot?.progress { return "\(JSONHelpers.clampedInt((progress * 100).rounded()))" }
         if let used = snapshot?.usedTokens { return AgentFormat.compact(used) }
         if isRateLimited { return "wait" }
+        if needsLogin { return "login" }
         return "--"
     }
 

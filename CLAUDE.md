@@ -41,7 +41,11 @@ internal endpoints (see the README disclaimer):
   Keychain item. The item is **read only**: AgentIsland never refreshes the
   token or writes the item. An expired token just means no new live value
   until Claude Code refreshes it itself. Do not add a refresh/write-back path
-  back; it gave this app write authority over another app's login.
+  back; it gave this app write authority over another app's login. When there
+  is no usable token (signed out: Claude Code empties it on logout and when an
+  organization's login time limit ends the session; expired; or Keychain
+  access denied), `UsageResult.loginProblem` says which, and the card shows it
+  with the fix whenever the status line has no current window.
 - `CodexUsageClient.swift` calls `chatgpt.com/backend-api/wham/usage` using the
   token the Codex CLI stores in `~/.codex/auth.json` (read only).
 
@@ -76,7 +80,8 @@ disk/network → `RefreshEngine` → `AgentStore` → SwiftUI views.
     inferred-state thresholds, attention-word detection, project-name derivation.
   - `UsageReader` produces the two `UsageSnapshot`s (one per agent). Claude
     prefers the live percentage from `ClaudeUsageClient` when opted in, then
-    the status line file, then daily token totals from `stats-cache.json`; Codex prefers the live
+    the status line file (with a login problem, only while a window is
+    current, else the problem), then daily token totals from `stats-cache.json`; Codex prefers the live
     percentage from `CodexUsageClient`, then `rate_limits` from recent session
     payloads (cached by newest-file mtime), then summing local session tokens.
   - `ClaudeUsageClient` (opt-in) / `CodexUsageClient` (both `actor`s) are the
