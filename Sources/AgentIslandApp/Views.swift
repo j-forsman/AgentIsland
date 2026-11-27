@@ -76,9 +76,19 @@ extension NSScreen {
         return CGSize(width: frame.width - left - right, height: safeAreaInsets.top)
     }
 
-    /// The built-in (notched) display when present, else the main screen.
+    /// The built-in (notched) display when present, else the menu bar screen.
+    /// (Not `.main`: that follows this app's key window, e.g. Settings.)
     static var island: NSScreen? {
-        screens.first { $0.notchSize.width > 0 } ?? .main
+        screens.first { $0.notchSize.width > 0 } ?? screens.first
+    }
+
+    /// Horizontal centre of the notch (or of the centre gap) in global screen
+    /// coordinates. Not always `frame.midX`: on a 1800pt-wide built-in display
+    /// the notch sits 1.5pt right of it, which left the island's walls off the
+    /// notch's edges.
+    var notchMidX: CGFloat {
+        guard notchSize.width > 0, let left = auxiliaryTopLeftArea?.width else { return frame.midX }
+        return frame.minX + left + notchSize.width / 2
     }
 
     /// Notch size, or a small centre gap on displays without a physical notch so

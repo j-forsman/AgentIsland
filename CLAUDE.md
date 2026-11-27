@@ -97,7 +97,12 @@ disk/network → `RefreshEngine` → `AgentStore` → SwiftUI views.
 - **Views** (`Views.swift`) — all UI is in this one file, driven entirely by the
   floating `NSPanel` (`IslandWindowController` in `AgentIslandApp.swift`)
   wrapped around the physical notch (`NSScreen.notchSize`/`IslandMetrics`) and
-  pinned flush to the top of the screen. It expands/collapses on hover, driven
+  pinned flush to the top of the screen. It is placed from the notch's real
+  edges (`NSScreen.notchMidX`), not `frame.midX`, which can be off by a point
+  or two. One-sided (Codex disabled), the island only owns the top strip left
+  of the notch: the notch and the strip right of it neither open it nor keep
+  it open (`isPastNotchInTopStrip`), so an island on the right never stays
+  expanded together with it. It expands/collapses on hover, driven
   by a single poll timer (not per-event monitors — those flooded the main
   queue). Expansion state is broadcast to SwiftUI via the
   `.agentIslandExpansionChanged` `NotificationCenter` message.

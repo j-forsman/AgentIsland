@@ -170,7 +170,7 @@ final class IslandWindowController {
         let hostingView = ClickThroughHostingView(rootView: content)
         hostingView.isPointInteractive = { [weak self] screenPoint in
             guard let self else { return true }
-            return self.isExpanded || self.collapsedHitFrame().insetBy(dx: -6, dy: -3).contains(screenPoint)
+            return self.isExpanded || self.isOverCollapsedIsland(screenPoint)
         }
         window.contentView = hostingView
         window.isFloatingPanel = true
@@ -250,7 +250,7 @@ final class IslandWindowController {
         guard let screen = NSScreen.island else { return }
         let frame = screen.frame
         let size = windowSize
-        let x = frame.midX + IslandMetrics.centerOffset(oneSided: oneSided) - size.width / 2
+        let x = screen.notchMidX + IslandMetrics.centerOffset(oneSided: oneSided) - size.width / 2
         let y = frame.maxY - size.height           // flush to the top edge
         window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
     }
@@ -270,17 +270,33 @@ final class IslandWindowController {
         guard let screen = NSScreen.island else { return .zero }
         let f = screen.frame
         return NSRect(
-            x: f.midX + IslandMetrics.centerOffset(oneSided: oneSided) - collapsedContent.width / 2,
+            x: screen.notchMidX + IslandMetrics.centerOffset(oneSided: oneSided) - collapsedContent.width / 2,
             y: f.maxY - collapsedContent.height,
             width: collapsedContent.width,
             height: collapsedContent.height
         )
     }
 
+    /// Over the collapsed island, with a small forgiveness margin: what answers
+    /// hover and clicks while collapsed.
+    private func isOverCollapsedIsland(_ point: NSPoint) -> Bool {
+        collapsedHitFrame().insetBy(dx: -6, dy: -3).contains(point) && !isPastNotchInTopStrip(point)
+    }
+
+    /// One-sided, the island only owns the top strip left of the notch. The
+    /// notch and the strip right of it neither open it nor keep it open, so an
+    /// island on the right (another app's) never stays expanded together with
+    /// this one, and moving across the notch opens neither.
+    private func isPastNotchInTopStrip(_ point: NSPoint) -> Bool {
+        guard oneSided, let screen = NSScreen.island else { return false }
+        let notch = screen.islandNotchSize
+        return point.x >= screen.notchMidX - notch.width / 2 && point.y >= screen.frame.maxY - notch.height - 3
+    }
+
     private func updateHoverState(mouseLocation: NSPoint) {
         if !isExpanded {
-            // Expand only when the pointer is actually over the island (small forgiveness margin).
-            if collapsedHitFrame().insetBy(dx: -6, dy: -3).contains(mouseLocation) {
+            // Expand only when the pointer is actually over the island.
+            if isOverCollapsedIsland(mouseLocation) {
                 cancelPendingCollapse()
                 setExpanded(true)
             }
@@ -288,7 +304,7 @@ final class IslandWindowController {
         }
 
         // Stay open while the pointer is over the expanded panel; collapse on leave.
-        if window.frame.insetBy(dx: -6, dy: -6).contains(mouseLocation) {
+        if window.frame.insetBy(dx: -6, dy: -6).contains(mouseLocation) && !isPastNotchInTopStrip(mouseLocation) {
             cancelPendingCollapse()
         } else {
             scheduleCollapse()
