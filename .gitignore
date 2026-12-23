@@ -9,5 +9,8 @@ xcuserdata/
 # macOS
 .DS_Store
 
+# Raw screen recordings (docs/demo.gif is the blurred version)
+*.mov
+
 # Claude Code local (personal overrides, not for version control)
 .claude/settings.local.json
