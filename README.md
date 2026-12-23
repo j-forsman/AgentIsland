@@ -3,6 +3,11 @@
 AgentIsland is a local-first macOS floating "Dynamic Island" for keeping an eye
 on Claude Code and Codex usage limits and sessions.
 
+It works on its own, but pairs with
+[MeetingIsland](https://github.com/j-forsman/MeetingIsland), which counts down to
+your next meeting right of the notch. Turn Codex off in Settings and AgentIsland
+only takes the left side, so together they look like a single island.
+
 ![AgentIsland expanding from the notch on hover](docs/demo.gif)
 
 ## Run
