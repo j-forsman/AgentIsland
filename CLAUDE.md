@@ -46,8 +46,9 @@ internal endpoints (see the README disclaimer):
   organization's login time limit ends the session; expired; or Keychain
   access denied), `UsageResult.loginProblem` says which, and the card shows it
   with the fix whenever the status line has no current window.
-- `CodexUsageClient.swift` calls `chatgpt.com/backend-api/wham/usage` using the
-  token the Codex CLI stores in `~/.codex/auth.json` (read only).
+- `CodexUsageClient.swift` (opt-in, off by default via `codexLiveUsageEnabled`)
+  calls `chatgpt.com/backend-api/wham/usage` using the token the Codex CLI
+  stores in `~/.codex/auth.json` (read only).
 
 Every other network-shaped path (Codex's real app icon) reads a file already
 on disk — it does not fetch anything. Keep any change inside this boundary; if
@@ -82,9 +83,9 @@ disk/network → `RefreshEngine` → `AgentStore` → SwiftUI views.
     prefers the live percentage from `ClaudeUsageClient` when opted in, then
     the status line file (with a login problem, only while a window is
     current, else the problem), then daily token totals from `stats-cache.json`; Codex prefers the live
-    percentage from `CodexUsageClient`, then `rate_limits` from recent session
+    percentage from `CodexUsageClient` when opted in, then `rate_limits` from recent session
     payloads (cached by newest-file mtime), then summing local session tokens.
-  - `ClaudeUsageClient` (opt-in) / `CodexUsageClient` (both `actor`s) are the
+  - `ClaudeUsageClient` / `CodexUsageClient` (both opt-in `actor`s) are the
     app's two network paths: they read the agent's stored token and fetch the real
     5h/weekly percentage. Results are cached ~45s and fail soft to the last
     good value; a 429 sets a persisted backoff (`RateLimitBackoff`, capped at

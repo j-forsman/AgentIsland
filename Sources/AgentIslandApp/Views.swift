@@ -817,6 +817,13 @@ struct SettingsView: View {
                 Text("Off: usage comes from claude-statusline.sh (see README), no token needed. On: also updates while Claude Code is idle, but needs read access to your Claude login in the Keychain. AgentIsland never refreshes or changes that login; once its token expires, live numbers pause until Claude Code is used again.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Toggle(
+                    "Live Codex usage via the Codex CLI's login token",
+                    isOn: Binding(get: { store.settings.codexLiveUsageEnabled }, set: { store.settings.codexLiveUsageEnabled = $0 })
+                )
+                Text("Off: usage comes from local Codex session files, no token needed. On: also updates while Codex is idle, by sending the token in ~/.codex/auth.json to chatgpt.com. AgentIsland never changes that file.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Local servers") {
                 Toggle("Scan ports 3000-9999", isOn: Binding(get: { store.settings.serversEnabled }, set: { store.settings.serversEnabled = $0 }))

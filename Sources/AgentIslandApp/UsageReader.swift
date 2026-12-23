@@ -33,8 +33,8 @@ final class UsageReader {
             if let result = codexLive, result.live != nil || result.rateLimitedUntil != nil {
                 snapshots.append(codexLiveSnapshot(live: result.live, rateLimitedUntil: result.rateLimitedUntil, now: now))
             } else {
-                // Codex CLI not logged in (no ~/.codex/auth.json) or some other
-                // non-rate-limit failure — fall back to scraping local session files.
+                // Live usage is off (the default), Codex CLI isn't logged in, or some
+                // other non-rate-limit failure — read local session files instead.
                 snapshots.append(codexSnapshot(root: settings.codexRoot, sessions: sessions, now: now))
             }
         }

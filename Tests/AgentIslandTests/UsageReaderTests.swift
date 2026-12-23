@@ -2,6 +2,12 @@ import XCTest
 @testable import AgentIslandApp
 
 final class UsageReaderTests: XCTestCase {
+    /// No login token leaves the Mac unless the user turns it on.
+    func testLiveUsageIsOffByDefault() {
+        XCTAssertFalse(AgentIslandSettings().claudeLiveUsageEnabled)
+        XCTAssertFalse(AgentIslandSettings().codexLiveUsageEnabled)
+    }
+
     func testClaudeStatsCacheProducesUsageSnapshot() throws {
         let temp = try makeTempDirectory()
         let stats = temp.appendingPathComponent("stats-cache.json")

@@ -139,4 +139,5 @@ struct AgentIslandSettings: Equatable, Sendable {
     var claudeStatusLineFile: String = NSString(string: "~/.agentisland/claude-rate-limits.json").expandingTildeInPath
     /// Opt-in: fetch Claude usage with Claude Code's login token (ClaudeUsageClient).
     var claudeLiveUsageEnabled = false
+    var codexLiveUsageEnabled = false
 }

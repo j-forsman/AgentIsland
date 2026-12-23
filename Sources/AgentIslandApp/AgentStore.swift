@@ -180,6 +180,7 @@ final class AgentStore: ObservableObject {
         defaults.set(settings.codexEnabled, forKey: "codexEnabled")
         defaults.set(settings.claudeEnabled, forKey: "claudeEnabled")
         defaults.set(settings.claudeLiveUsageEnabled, forKey: "claudeLiveUsageEnabled")
+        defaults.set(settings.codexLiveUsageEnabled, forKey: "codexLiveUsageEnabled")
         defaults.set(settings.serversEnabled, forKey: "serversEnabled")
         defaults.set(settings.quotaWarningsEnabled, forKey: "quotaWarningsEnabled")
         defaults.set(settings.launchAtLoginEnabled, forKey: "launchAtLoginEnabled")
@@ -197,6 +198,7 @@ final class AgentStore: ObservableObject {
             settings.claudeEnabled = defaults.bool(forKey: "claudeEnabled")
         }
         settings.claudeLiveUsageEnabled = defaults.bool(forKey: "claudeLiveUsageEnabled")
+        settings.codexLiveUsageEnabled = defaults.bool(forKey: "codexLiveUsageEnabled")
         if defaults.object(forKey: "serversEnabled") != nil {
             settings.serversEnabled = defaults.bool(forKey: "serversEnabled")
         }
@@ -304,7 +306,7 @@ actor RefreshEngine {
 
         let claudeLive: ClaudeUsageClient.UsageResult? = settings.claudeEnabled && settings.claudeLiveUsageEnabled
             ? await claudeClient.usage(bypassBackoff: userInitiated) : nil
-        let codexLive: CodexUsageClient.UsageResult? = settings.codexEnabled
+        let codexLive: CodexUsageClient.UsageResult? = settings.codexEnabled && settings.codexLiveUsageEnabled
             ? await codexClient.usage(bypassBackoff: userInitiated) : nil
         let usage = usageReader.snapshots(
             settings: settings, sessions: sorted, now: now, claudeLive: claudeLive, codexLive: codexLive

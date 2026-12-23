@@ -96,9 +96,9 @@ see "Data sources & network use".
 - Shows Claude's real 5-hour and weekly usage percentage from Claude Code's
   status line data (see "Claude usage setup"), or optionally fetched live.
   Falls back to local daily token counts from `~/.claude/stats-cache.json`.
-- Shows Codex's real 5-hour and weekly rate-limit percentage, fetched live from
-  the same backend the Codex CLI uses. Falls back to local session
-  `rate_limits` payloads if that call fails. Includes a live reset countdown.
+- Shows Codex's real 5-hour and weekly rate-limit percentage from the
+  `rate_limits` in its local session files, or optionally fetched live from the
+  same backend the Codex CLI uses. Includes a live reset countdown.
 - Colors each usage ring by severity (amber approaching the limit, red at/near
   the cap).
 - Shows Codex's real app icon (read live from an installed `Codex.app`, with a
@@ -118,7 +118,7 @@ or stopping servers. The status line script is something you add yourself; it
 only writes `~/.agentisland/claude-rate-limits.json`. No data is sent anywhere
 except to Anthropic and OpenAI themselves, and only your own token goes to each.
 
-The network calls:
+The network calls, both off by default:
 
 - **Claude (off by default)** — only with **Live Claude usage** turned on in
   Settings. Calls Anthropic's `api/oauth/usage` with the OAuth token Claude
@@ -131,23 +131,24 @@ The network calls:
   next time you use Claude Code). See `ClaudeUsageClient.swift`. To revoke
   access later, remove AgentIsland from the item's Access Control tab in
   Keychain Access.
-- **Codex** — calls `chatgpt.com/backend-api/wham/usage` with the token the
-  Codex CLI stores in `~/.codex/auth.json` (read only, never written). See
+- **Codex (off by default)** — only with **Live Codex usage** turned on in
+  Settings. Calls `chatgpt.com/backend-api/wham/usage` with the token the Codex
+  CLI stores in `~/.codex/auth.json` (read only, never written). See
   `CodexUsageClient.swift`.
 
-Turn off Live Claude usage, or disable either agent, in Settings to stop its
+Turn either one off again, or disable the agent, in Settings to stop its
 network call.
 
 ## Disclaimer
 
 AgentIsland is an unofficial hobby project, not affiliated with or endorsed by
-Anthropic or OpenAI. The Codex fetch and the optional live Claude fetch use
+Anthropic or OpenAI. The optional live Claude and Codex fetches use
 **undocumented internal endpoints** and reuse the official CLIs' own login
 tokens. They can change or break
 without notice, and using them may not be permitted under your plan's terms of
 service — check Anthropic's and OpenAI's terms yourself and use it at your own
-risk. The default Claude source, the status line, is Claude Code's documented
-interface and uses no token.
+risk. The defaults use no token: Claude's numbers come from Claude Code's
+documented status line, Codex's from its local session files.
 
 ## License
 
