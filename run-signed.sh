@@ -3,7 +3,7 @@
 # instead of the ad-hoc signature `swift build` applies by default.
 #
 # Why this exists: an ad-hoc signature's identifier is derived from the binary's
-# own content hash, so it changes on every rebuild. AgentIsland reads/writes the
+# own content hash, so it changes on every rebuild. AgentIsland reads the
 # "Claude Code-credentials" Keychain item (see ClaudeUsageClient.swift), and
 # macOS can only remember an "Always Allow" grant for a *stable* app identity —
 # with a hash that changes every build, it can't, so it re-prompts for your
@@ -14,8 +14,18 @@
 # Uses the first "Apple Development" identity in your keychain. To pick a
 # specific one, set AGENTISLAND_CODESIGN_IDENTITY to its hash from
 # `security find-identity -v -p codesigning`. With none, falls back to ad-hoc.
+#
+# `./run-signed.sh --install` also copies the signed app to
+# ~/Applications/AgentIsland.app and launches that copy. "Start with macOS"
+# only registers an installed copy: a login item pointing into this
+# checkout's .build would run whatever anything with write access to the
+# checkout (a coding agent, say) left there, at every login.
 set -e
 APP=".build/AgentIsland.app"
+INSTALL=0
+if [ "${1:-}" = "--install" ]; then
+  INSTALL=1
+fi
 
 mkdir -p .build/cache/clang .build/cache/swiftpm
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/cache/clang"
@@ -34,6 +44,7 @@ if [ -z "$IDENTITY" ]; then
   IDENTITY="$(security find-identity -v -p codesigning | awk '/Apple Development/ { print $2; exit }')"
 fi
 if [ -z "$IDENTITY" ]; then
+  echo "run-signed.sh: no Apple Development identity found; signing ad-hoc (expect a Keychain prompt after every rebuild if live Claude usage is on)." >&2
   IDENTITY="-"
 fi
 
@@ -56,8 +67,20 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleSupportedPlatforms array' "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleSupportedPlatforms:0 string MacOSX' "$APP/Contents/Info.plist"
 
-codesign --force --deep --sign "$IDENTITY" "$APP"
+# --options runtime = hardened runtime: dyld ignores DYLD_* injection
+# variables and only loads libraries from Apple or the same team, so other code
+# can't be loaded into this process that way. (It doesn't make the Claude
+# token private if Claude Code's Keychain item is readable by `security`.)
+codesign --force --deep --options runtime --sign "$IDENTITY" "$APP"
 pkill -x AgentIsland 2>/dev/null || true
+
+if [ "$INSTALL" = 1 ]; then
+  DEST="$HOME/Applications/AgentIsland.app"
+  mkdir -p "$HOME/Applications"
+  rm -rf "$DEST"
+  ditto "$APP" "$DEST"   # ditto keeps the signature intact
+  APP="$DEST"
+fi
 
 # `open`, not `exec` — launches the app as its own detached process so it
 # keeps running after this terminal closes. To watch live stderr (e.g. for

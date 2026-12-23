@@ -1,6 +1,28 @@
 import Foundation
 
 enum JSONHelpers {
+    /// Deepest `{`/`[` nesting accepted in a JSONL line and followed by the
+    /// recursive key searches. Real agent lines nest a handful of levels; a cap
+    /// keeps model- or tool-written content from exhausting the stack.
+    static let maxNestingDepth = 64
+
+    /// `Int(Double)` traps on NaN, ±infinity and anything outside Int's range;
+    /// every number from a file or server goes through this instead.
+    static func clampedInt(_ value: Double) -> Int {
+        guard !value.isNaN else { return 0 }
+        if value >= Double(Int.max) { return Int.max }
+        if value <= Double(Int.min) { return Int.min }
+        return Int(value)
+    }
+
+    /// Sums without trapping on overflow (plain `+` crashes the app).
+    static func saturatingSum<S: Sequence>(_ values: S) -> Int where S.Element == Int {
+        values.reduce(0) { partial, next in
+            let (sum, overflow) = partial.addingReportingOverflow(next)
+            return overflow ? (next > 0 ? Int.max : Int.min) : sum
+        }
+    }
+
     static func dateValue(_ value: Any?) -> Date? {
         guard let string = stringValue(value) else { return nil }
 
@@ -31,7 +53,9 @@ enum JSONHelpers {
         case let value as Int:
             value
         case let value as NSNumber:
-            value.intValue
+            // Not exactly an Int (fractional or out of range): clamp rather than
+            // trust NSNumber.intValue's undefined result for huge doubles.
+            clampedInt(value.doubleValue)
         case let value as String:
             Int(value)
         default:
@@ -40,8 +64,41 @@ enum JSONHelpers {
     }
 
     static func parseJSONLine(_ line: String) -> [String: Any]? {
-        guard let data = line.data(using: .utf8) else { return nil }
+        guard nestingDepth(of: line.utf8, exceeds: maxNestingDepth) == false,
+              let data = line.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    /// Byte scan for `{`/`[` nesting outside strings, so an absurdly deep line is
+    /// rejected before Foundation's parser or our recursive searches see it.
+    static func nestingDepth<C: Collection>(of bytes: C, exceeds limit: Int) -> Bool where C.Element == UInt8 {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for byte in bytes {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""):
+                inString = true
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                depth += 1
+                if depth > limit { return true }
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                depth -= 1
+            default:
+                break
+            }
+        }
+        return false
     }
 
     static func nestedDictionary(_ object: [String: Any], keys: [String]) -> [String: Any]? {
@@ -75,7 +132,8 @@ enum JSONHelpers {
         return nil
     }
 
-    static func findFirstString(in value: Any, matching keys: Set<String>) -> String? {
+    static func findFirstString(in value: Any, matching keys: Set<String>, depth: Int = 0) -> String? {
+        guard depth < maxNestingDepth else { return nil }
         if let dictionary = value as? [String: Any] {
             for key in keys {
                 if let string = stringValue(dictionary[key]) {
@@ -83,13 +141,13 @@ enum JSONHelpers {
                 }
             }
             for child in dictionary.values {
-                if let string = findFirstString(in: child, matching: keys) {
+                if let string = findFirstString(in: child, matching: keys, depth: depth + 1) {
                     return string
                 }
             }
         } else if let array = value as? [Any] {
             for child in array {
-                if let string = findFirstString(in: child, matching: keys) {
+                if let string = findFirstString(in: child, matching: keys, depth: depth + 1) {
                     return string
                 }
             }
@@ -97,7 +155,8 @@ enum JSONHelpers {
         return nil
     }
 
-    static func findFirstInt(in value: Any, matching keys: Set<String>) -> Int? {
+    static func findFirstInt(in value: Any, matching keys: Set<String>, depth: Int = 0) -> Int? {
+        guard depth < maxNestingDepth else { return nil }
         if let dictionary = value as? [String: Any] {
             for key in keys {
                 if let int = intValue(dictionary[key]) {
@@ -105,13 +164,13 @@ enum JSONHelpers {
                 }
             }
             for child in dictionary.values {
-                if let int = findFirstInt(in: child, matching: keys) {
+                if let int = findFirstInt(in: child, matching: keys, depth: depth + 1) {
                     return int
                 }
             }
         } else if let array = value as? [Any] {
             for child in array {
-                if let int = findFirstInt(in: child, matching: keys) {
+                if let int = findFirstInt(in: child, matching: keys, depth: depth + 1) {
                     return int
                 }
             }

@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 // MARK: - Design tokens
@@ -360,7 +361,6 @@ struct CompactAgentView: View {
     // otherwise renders as a bare "--" indistinguishable from "broken". This
     // reuses the sourceText UsageReader already sets rather than adding a field.
     private var isRateLimited: Bool { snapshot?.sourceText == "rate limited" }
-    private var isLoginExpired: Bool { snapshot?.sourceText == "login expired" }
 
     var body: some View {
         HStack(spacing: 7) {
@@ -383,9 +383,9 @@ struct CompactAgentView: View {
                 AgentMark(agent: agent)
                     .frame(width: 12, height: 12)
                     .foregroundStyle(agent.brand)
-            } else if isRateLimited || isLoginExpired {
+            } else if isRateLimited {
                 Circle().fill(Severity.warn.opacity(0.16))
-                Image(systemName: isLoginExpired ? "key.slash" : "clock.arrow.circlepath")
+                Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Severity.warn)
             } else {
@@ -416,10 +416,9 @@ struct CompactAgentView: View {
     }
 
     private var valueText: String {
-        if let progress = snapshot?.progress { return "\(Int((progress * 100).rounded()))" }
+        if let progress = snapshot?.progress { return "\(JSONHelpers.clampedInt((progress * 100).rounded()))" }
         if let used = snapshot?.usedTokens { return AgentFormat.compact(used) }
         if isRateLimited { return "wait" }
-        if isLoginExpired { return "login" }
         return "--"
     }
 
@@ -506,15 +505,45 @@ struct CodexMark: View {
 /// via Launch Services, never copied into this repo) so the app always matches
 /// whatever icon OpenAI ships. `nil` when Codex.app isn't installed.
 enum CodexIconLookup {
+    /// The real template is a small PNG; anything bigger isn't decoded.
+    private static let maxBytes = 1_000_000
+    private static let maxPixels = 1024
+
     static let templateImage: NSImage? = {
-        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex"),
+              CodexIconLookup.isInstalledLocation(appURL) else {
             return nil
         }
-        let path = appURL.appendingPathComponent("Contents/Resources/codexTemplate@2x.png").path
-        guard let image = NSImage(contentsOfFile: path) else { return nil }
+        let iconURL = appURL.appendingPathComponent("Contents/Resources/codexTemplate@2x.png")
+        guard CodexIconLookup.isSmallImage(at: iconURL), let image = NSImage(contentsOf: iconURL) else { return nil }
         image.isTemplate = true
         return image
     }()
+
+    /// Launch Services also knows bundles that were only downloaded or unpacked
+    /// (e.g. in ~/Downloads, or on a mounted disk image) and anything can claim
+    /// this bundle ID, so only a copy in an Applications folder is used.
+    private static func isInstalledLocation(_ appURL: URL) -> Bool {
+        let path = appURL.resolvingSymlinksInPath().path
+        let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+        return path.hasPrefix("/Applications/") || path.hasPrefix(home + "/Applications/")
+    }
+
+    /// A regular file (not a symlink to a device or FIFO) that is small on disk
+    /// and has modest pixel dimensions, read from the header without decoding.
+    /// This runs on the main thread at launch, so it must never block or balloon.
+    private static func isSmallImage(at url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize, size <= maxBytes,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+            return false
+        }
+        return width <= maxPixels && height <= maxPixels
+    }
 }
 
 /// Claude's hand-drawn mark, or Codex's real installed icon with a hand-drawn
@@ -577,7 +606,7 @@ struct UsageHeroCard: View {
                         tint: snapshot.agent.brand, resetText: snapshot.resetText)
 
             if let weeklyProgress {
-                LimitBarRow(label: "Weekly", value: "\(Int((weeklyProgress * 100).rounded()))%", progress: weeklyProgress,
+                LimitBarRow(label: "Weekly", value: "\(JSONHelpers.clampedInt((weeklyProgress * 100).rounded()))%", progress: weeklyProgress,
                             tint: snapshot.agent.brand, resetText: snapshot.secondaryResetText)
             }
         }
@@ -601,7 +630,7 @@ struct UsageHeroCard: View {
     }
 
     private var primaryValue: String {
-        if let progress = snapshot.progress { return "\(Int((progress * 100).rounded()))%" }
+        if let progress = snapshot.progress { return "\(JSONHelpers.clampedInt((progress * 100).rounded()))%" }
         guard let used = snapshot.usedTokens else { return "N/A" }
         return AgentFormat.short(used)
     }
@@ -713,7 +742,9 @@ struct SessionChip: View {
             .chipStyle(stroke: session.inferredState == .attention ? session.inferredState.tint.opacity(0.6) : Theme.cardStroke)
         }
         .buttonStyle(.plain)
-        .help("\(session.inferredState.displayName) · \(session.lastActivityText)")
+        // Show the exact target: the label is a shortened project name and can
+        // differ from the path a click acts on (e.g. inside a worktree).
+        .help("\(session.inferredState.displayName) · \(session.lastActivityText)\n\(session.projectPath ?? "No working directory recorded")")
     }
 }
 
@@ -767,7 +798,7 @@ struct SettingsView: View {
                     "Live Claude usage via Claude Code's login token",
                     isOn: Binding(get: { store.settings.claudeLiveUsageEnabled }, set: { store.settings.claudeLiveUsageEnabled = $0 })
                 )
-                Text("Off: usage comes from claude-statusline.sh (see README), no token needed. On: also updates while Claude Code is idle, but needs Keychain access to your Claude login.")
+                Text("Off: usage comes from claude-statusline.sh (see README), no token needed. On: also updates while Claude Code is idle, but needs read access to your Claude login in the Keychain. AgentIsland never refreshes or changes that login; once its token expires, live numbers pause until Claude Code is used again.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -788,6 +819,17 @@ struct SettingsView: View {
                         set: { store.setLaunchAtLogin($0) }
                     )
                 )
+                if let registered = LaunchAtLoginController.registeredExecutablePath {
+                    Text("Runs at login: \(registered)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    if !LaunchAtLoginController.registeredItemIsInstalled {
+                        Text("This login item runs a build that isn't installed in an Applications folder. Turn Start with macOS off, run ./run-signed.sh --install, then turn it on again from the installed copy.")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
                 if let error = store.launchAtLoginError, !error.isEmpty {
                     Text(error)
                         .font(.caption)

@@ -11,14 +11,7 @@ final class UsageReader {
     ) -> [UsageSnapshot] {
         var snapshots: [UsageSnapshot] = []
         if settings.claudeEnabled {
-            if claudeLive?.loginExpired == true {
-                snapshots.append(UsageSnapshot(
-                    agent: .claude, title: "5h limit", usedTokens: nil, limitTokens: nil,
-                    secondaryUsedTokens: nil, secondaryLabel: "weekly",
-                    resetText: "Claude login expired – run claude /login",
-                    sourceText: "login expired", updatedAt: now
-                ))
-            } else if let result = claudeLive, result.live != nil {
+            if let result = claudeLive, result.live != nil {
                 // Real data (fresh, or cached while rate-limited) from the opt-in live fetch.
                 snapshots.append(claudeLiveSnapshot(live: result.live, rateLimitedUntil: result.rateLimitedUntil, now: now))
             } else if let statusLine = claudeStatusLineSnapshot(path: settings.claudeStatusLineFile, now: now) {
@@ -45,15 +38,15 @@ final class UsageReader {
     /// see CodexUsageClient. Mirrors claudeLiveSnapshot's shape/behavior exactly.
     private func codexLiveSnapshot(live: CodexUsageClient.Live?, rateLimitedUntil: Date?, now: Date) -> UsageSnapshot {
         let rateLimitNote = rateLimitedUntil.map { retryAt -> String in
-            let remaining = max(0, Int(retryAt.timeIntervalSince(now)))
+            let remaining = max(0, JSONHelpers.clampedInt(retryAt.timeIntervalSince(now)))
             return "Rate limited by OpenAI — retrying in \(remaining)s"
         }
         return UsageSnapshot(
             agent: .codex,
             title: "5h limit",
-            usedTokens: live.map { Int($0.fiveHourPercent.rounded()) },
+            usedTokens: live.map { Self.livePercent($0.fiveHourPercent, resetsAt: $0.fiveHourResetsAt, now: now) },
             limitTokens: live != nil ? 100 : nil,
-            secondaryUsedTokens: live.map { Int($0.weeklyPercent.rounded()) },
+            secondaryUsedTokens: live.map { Self.livePercent($0.weeklyPercent, resetsAt: $0.weeklyResetsAt, now: now) },
             secondaryLabel: "weekly",
             resetText: rateLimitNote ?? live.map { Self.resetText($0.fiveHourResetsAt, now: now, window: 300) },
             secondaryResetText: rateLimitNote == nil ? live.map { Self.resetText($0.weeklyResetsAt, now: now, window: 10_080) } : nil,
@@ -68,21 +61,29 @@ final class UsageReader {
     /// alongside that, so the card doesn't go blank just because a poll got throttled.
     private func claudeLiveSnapshot(live: ClaudeUsageClient.Live?, rateLimitedUntil: Date?, now: Date) -> UsageSnapshot {
         let rateLimitNote = rateLimitedUntil.map { retryAt -> String in
-            let remaining = max(0, Int(retryAt.timeIntervalSince(now)))
+            let remaining = max(0, JSONHelpers.clampedInt(retryAt.timeIntervalSince(now)))
             return "Rate limited by Anthropic — retrying in \(remaining)s"
         }
         return UsageSnapshot(
             agent: .claude,
             title: "5h limit",
-            usedTokens: live.map { Int($0.fiveHourPercent.rounded()) },
+            usedTokens: live.map { Self.livePercent($0.fiveHourPercent, resetsAt: $0.fiveHourResetsAt, now: now) },
             limitTokens: live != nil ? 100 : nil,
-            secondaryUsedTokens: live.map { Int($0.weeklyPercent.rounded()) },
+            secondaryUsedTokens: live.map { Self.livePercent($0.weeklyPercent, resetsAt: $0.weeklyResetsAt, now: now) },
             secondaryLabel: "weekly",
             resetText: rateLimitNote ?? live.map { Self.resetText($0.fiveHourResetsAt, now: now, window: 300) },
             secondaryResetText: rateLimitNote == nil ? live.map { Self.resetText($0.weeklyResetsAt, now: now, window: 10_080) } : nil,
             sourceText: rateLimitedUntil != nil ? "rate limited" : "plan usage",
             updatedAt: now
         )
+    }
+
+    /// A live percentage, except that a window whose reset time has passed is 0%:
+    /// a cached value can outlive its window (e.g. while fetches fail), and the
+    /// old number would otherwise stay on screen next to "resetting…".
+    static func livePercent(_ percent: Double, resetsAt: Date?, now: Date) -> Int {
+        if let resetsAt, resetsAt <= now { return 0 }
+        return JSONHelpers.clampedInt(percent.rounded())
     }
 
     /// Plan limits Claude Code itself hands its status line command, saved to
@@ -92,7 +93,7 @@ final class UsageReader {
     /// its last, now-wrong, percentage.
     private func claudeStatusLineSnapshot(path: String, now: Date) -> UsageSnapshot? {
         let url = URL(fileURLWithPath: path)
-        guard let data = try? Data(contentsOf: url),
+        guard let data = SessionReaderSupport.readRegularFile(at: url, maxBytes: 64 * 1024),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         let fiveHour = statusLineWindow(object["five_hour"], minutes: 300, now: now)
         let weekly = statusLineWindow(object["seven_day"], minutes: 10_080, now: now)
@@ -116,12 +117,12 @@ final class UsageReader {
         guard let window = value as? [String: Any], let percent = doublePercent(window["used_percentage"]) else { return nil }
         let resetsAt = epochDate(window["resets_at"])
         if let resetsAt, resetsAt <= now { return (0, "reset — no Claude Code use since") }
-        return (Int(percent.rounded()), Self.resetText(resetsAt, now: now, window: minutes))
+        return (JSONHelpers.clampedInt(percent.rounded()), Self.resetText(resetsAt, now: now, window: minutes))
     }
 
     private func claudeSnapshot(root: String, sessions: [SessionSummary], now: Date) -> UsageSnapshot {
         let statsURL = URL(fileURLWithPath: root).appendingPathComponent("stats-cache.json")
-        guard let data = try? Data(contentsOf: statsURL),
+        guard let data = SessionReaderSupport.readRegularFile(at: statsURL, maxBytes: 32 * 1024 * 1024),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return sessionFallback(agent: .claude, sessions: sessions, source: "Claude session files")
         }
@@ -137,9 +138,7 @@ final class UsageReader {
         let selectedDayTokens = selectedDay.flatMap { tokensByModelTotal($0["tokensByModel"]) }
         let dayLabel = selectedDay.flatMap { JSONHelpers.stringValue($0["date"]) }
 
-        let sevenDay = dailyTokens.suffix(7).reduce(0) { partial, day in
-            partial + (tokensByModelTotal(day["tokensByModel"]) ?? 0)
-        }
+        let sevenDay = JSONHelpers.saturatingSum(dailyTokens.suffix(7).map { tokensByModelTotal($0["tokensByModel"]) ?? 0 })
 
         return UsageSnapshot(
             agent: .claude,
@@ -168,9 +167,9 @@ final class UsageReader {
             return UsageSnapshot(
                 agent: .codex,
                 title: "5h limit",
-                usedTokens: primaryStale ? nil : Int(rateLimit.primaryUsedPercent.rounded()),
+                usedTokens: primaryStale ? nil : JSONHelpers.clampedInt(rateLimit.primaryUsedPercent.rounded()),
                 limitTokens: primaryStale ? nil : 100,
-                secondaryUsedTokens: weeklyStale ? nil : Int(rateLimit.secondaryUsedPercent.rounded()),
+                secondaryUsedTokens: weeklyStale ? nil : JSONHelpers.clampedInt(rateLimit.secondaryUsedPercent.rounded()),
                 secondaryLabel: "weekly",
                 resetText: primaryStale
                     ? "no Codex activity in \(Self.elapsedText(sinceUpdate)) — usage unknown"
@@ -183,7 +182,7 @@ final class UsageReader {
 
         let codexSessions = sessions.filter { $0.agent == .codex }
         let recent = codexSessions.filter { now.timeIntervalSince($0.lastUpdated) <= 86_400 }
-        let used = recent.compactMap(\.tokenCount).reduce(0, +)
+        let used = JSONHelpers.saturatingSum(recent.compactMap(\.tokenCount))
         let largestContext = codexSessions.compactMap(\.contextWindow).max()
 
         return UsageSnapshot(
@@ -252,8 +251,9 @@ final class UsageReader {
 
     /// "3h 8m" / "2d 4h" — how long ago something happened, for the stale-data message.
     static func elapsedText(_ seconds: Double) -> String {
-        let totalHours = Int(seconds) / 3600
-        let minutes = (Int(seconds) % 3600) / 60
+        let whole = JSONHelpers.clampedInt(seconds)
+        let totalHours = whole / 3600
+        let minutes = (whole % 3600) / 60
         if totalHours >= 24 {
             return "\(totalHours / 24)d \(totalHours % 24)h"
         }
@@ -266,8 +266,9 @@ final class UsageReader {
         guard let resetsAt else { return "\(max(1, window / 60))h window" }
         let remaining = resetsAt.timeIntervalSince(now)
         guard remaining > 0 else { return "resetting…" }
-        let totalHours = Int(remaining) / 3600
-        let minutes = (Int(remaining) % 3600) / 60
+        let whole = JSONHelpers.clampedInt(remaining)
+        let totalHours = whole / 3600
+        let minutes = (whole % 3600) / 60
         if totalHours >= 24 {
             return "resets in \(totalHours / 24)d \(totalHours % 24)h"
         }
@@ -276,7 +277,7 @@ final class UsageReader {
 
     private func sessionFallback(agent: AgentKind, sessions: [SessionSummary], source: String) -> UsageSnapshot {
         let agentSessions = sessions.filter { $0.agent == agent }
-        let used = agentSessions.compactMap(\.tokenCount).reduce(0, +)
+        let used = JSONHelpers.saturatingSum(agentSessions.compactMap(\.tokenCount))
         return UsageSnapshot(
             agent: agent,
             title: "\(agent.displayName) sessions",
@@ -292,7 +293,7 @@ final class UsageReader {
 
     private func tokensByModelTotal(_ value: Any?) -> Int? {
         guard let dictionary = value as? [String: Any] else { return nil }
-        let total = dictionary.values.compactMap(JSONHelpers.intValue).reduce(0, +)
+        let total = JSONHelpers.saturatingSum(dictionary.values.compactMap(JSONHelpers.intValue))
         return total == 0 ? nil : total
     }
 

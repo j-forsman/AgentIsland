@@ -21,12 +21,31 @@ enum SessionReaderSupport {
                 continue
             }
 
-            for case let url as URL in enumerator where url.pathExtension == "jsonl" {
+            for case let url as URL in enumerator where url.pathExtension == "jsonl" && isRegularFile(url) {
                 urls.append(url)
             }
         }
 
         return urls
+    }
+
+    /// A regular file, directly or through a symlink. FIFOs and devices are not:
+    /// reading one would block the refresh actor (and every later refresh).
+    static func isRegularFile(_ url: URL) -> Bool {
+        if (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+            return true
+        }
+        return (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+    }
+
+    /// Reads a small local file (settings-like JSON) only if it's a regular file
+    /// no larger than `maxBytes`.
+    static func readRegularFile(at url: URL, maxBytes: Int) -> Data? {
+        let resolved = url.resolvingSymlinksInPath()
+        guard let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize, size <= maxBytes else { return nil }
+        return try? Data(contentsOf: resolved)
     }
 
     /// Splits on the raw newline byte instead of decoding the whole file to a

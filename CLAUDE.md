@@ -7,7 +7,8 @@ This file provides guidance to AI coding agents (Claude Code, Codex) when workin
 ```sh
 swift build                 # compile
 swift run AgentIsland       # build + launch the app (ad-hoc signed — reprompts Keychain every rebuild)
-./run-signed.sh             # build + launch signed with a stable dev identity (no repeat Keychain prompts)
+./run-signed.sh             # build + launch signed with a stable dev identity (no repeat Keychain prompts), hardened runtime
+./run-signed.sh --install   # same, then copy to ~/Applications and launch that copy (needed for Start with macOS)
 swift test                  # run all tests
 
 # single test (XCTest, filter by Suite/Method)
@@ -36,9 +37,11 @@ internal endpoints (see the README disclaimer):
 
 - `ClaudeUsageClient.swift` (opt-in, off by default via
   `claudeLiveUsageEnabled`) calls Anthropic's `api/oauth/usage` using the OAuth
-  token Claude Code already stores in the `Claude Code-credentials` Keychain
-  item, refreshing and writing back that token when expired so Claude Code's
-  own login stays valid.
+  access token Claude Code already stores in the `Claude Code-credentials`
+  Keychain item. The item is **read only**: AgentIsland never refreshes the
+  token or writes the item. An expired token just means no new live value
+  until Claude Code refreshes it itself. Do not add a refresh/write-back path
+  back; it gave this app write authority over another app's login.
 - `CodexUsageClient.swift` calls `chatgpt.com/backend-api/wham/usage` using the
   token the Codex CLI stores in `~/.codex/auth.json` (read only).
 
@@ -52,7 +55,8 @@ Single SwiftUI executable target `AgentIslandApp`. Data flows one direction:
 disk/network → `RefreshEngine` → `AgentStore` → SwiftUI views.
 
 - **`AgentStore`** (`@MainActor ObservableObject`, `AgentStore.swift`) is the
-  single source of truth. A 2-second `Timer` calls `refresh()`, which hands off
+  single source of truth, owned by `AppDelegate` (exactly one instance). A
+  `Timer` (180 s, 360 s when conserving power) calls `refresh()`, which hands off
   to `RefreshEngine.load()` and publishes the result's `sessions`, `servers`,
   `routes`, `usage`. Views only read the store; user actions (open path/URL,
   copy) go back through store methods. Settings persist to `UserDefaults` and
@@ -78,7 +82,8 @@ disk/network → `RefreshEngine` → `AgentStore` → SwiftUI views.
   - `ClaudeUsageClient` (opt-in) / `CodexUsageClient` (both `actor`s) are the
     app's two network paths: they read the agent's stored token and fetch the real
     5h/weekly percentage. Results are cached ~45s and fail soft to the last
-    good value; a 429 sets a persisted backoff.
+    good value; a 429 sets a persisted backoff (`RateLimitBackoff`, capped at
+    one hour so a hostile or broken `Retry-After` can't park or crash the app).
   - `LocalServerScanner` shells out to `/usr/sbin/lsof` to find LISTEN sockets on
     ports 3000–9999 and resolves each PID's cwd.
   - `QuickRoutes` builds static Finder shortcuts into the agent config folders.
@@ -123,10 +128,21 @@ disk/network → `RefreshEngine` → `AgentStore` → SwiftUI views.
   `Models.swift`). The agent glyph is `AgentMark`: Claude is hand-drawn;
   Codex loads its real icon live from an installed `Codex.app` via
   `NSWorkspace`/Launch Services (never copy the icon file into this repo) with
-  a hand-drawn fallback (`CodexMark`) when Codex isn't installed.
+  a hand-drawn fallback (`CodexMark`) when Codex isn't installed. Only a copy
+  in /Applications or ~/Applications is used, and only a small regular PNG:
+  any bundle can claim the `com.openai.codex` ID.
+- Clicking a path (session chip, quick route) goes through `PathOpener`: plain
+  folders open in Finder, files and packages (`.app`) are only revealed. Paths
+  from session JSONL are agent-written, so never hand them to
+  `NSWorkspace.open` directly.
 - Usage rings/text use `Severity.tint(_:base:)` to shift from brand color to
   amber (≥80%) to red (≥95%) — apply this to any new usage-percentage UI
   instead of always using the brand color.
 - Readers must degrade gracefully: missing roots/files return empty, malformed
-  JSONL lines are skipped (logged via `debugPrint`), never crash. Tests in
+  JSONL lines are skipped (logged via `debugPrint`), never crash.
+- Numbers from files or servers are untrusted: convert with
+  `JSONHelpers.clampedInt` and add with `JSONHelpers.saturatingSum`, never
+  `Int(someDouble)` or `reduce(0, +)` (both trap). Recursive JSON walks must
+  respect `JSONHelpers.maxNestingDepth`, and small local files are read via
+  `SessionReaderSupport.readRegularFile` (a FIFO would hang the refresh actor). Tests in
   `SessionReaderTests`/`UsageReaderTests` build temp fixtures and assert this.

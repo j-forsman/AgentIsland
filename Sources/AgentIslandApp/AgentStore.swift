@@ -20,10 +20,10 @@ final class AgentStore: ObservableObject {
     private let engine = RefreshEngine()
     private var timer: Timer?
     private var isRefreshing = false
-    // The Timer itself stays a fixed, simple 2s tick; this gate decides whether
-    // a given tick actually triggers a refresh. When conserving power the
-    // effective interval stretches to 8s — cuts file I/O, lsof subprocess
-    // spawns, and network calls to a quarter without touching RefreshEngine.
+    // The Timer fires every normalRefreshInterval; this gate decides whether a
+    // given tick actually triggers a refresh. When conserving power the
+    // effective interval stretches to conservingRefreshInterval, halving file
+    // I/O, lsof spawns and network calls without touching RefreshEngine.
     private var nextAllowedRefresh = Date.distantPast
     // Which (agent, window) thresholds have already fired, so crossing 80% only
     // warns once — cleared automatically once usage drops back below a
@@ -82,7 +82,7 @@ final class AgentStore: ObservableObject {
     /// Reads session files and shells out to `lsof` — all off the main thread so
     /// the UI never blocks (this was the beachball). Results are applied on main.
     /// `userInitiated` (an explicit Refresh click) bypasses the usage clients'
-    /// rate-limit backoff — only the automatic 2s poll respects it.
+    /// rate-limit backoff — only the automatic poll respects it.
     func refresh(userInitiated: Bool = false) {
         guard !isRefreshing else { return }   // don't pile up if a load runs long
         isRefreshing = true
@@ -110,7 +110,7 @@ final class AgentStore: ObservableObject {
             if let progress = snapshot.progress {
                 checkQuotaThreshold(
                     key: "\(snapshot.agent.rawValue)-5h", agent: snapshot.agent,
-                    label: "5h limit", percent: Int((progress * 100).rounded())
+                    label: "5h limit", percent: JSONHelpers.clampedInt((progress * 100).rounded())
                 )
             }
             if snapshot.secondaryLabel == "weekly", let used = snapshot.secondaryUsedTokens {
@@ -142,16 +142,17 @@ final class AgentStore: ObservableObject {
         UNUserNotificationCenter.current().add(request)
     }
 
+    /// Shows a path in Finder. Only plain folders are opened; files and packages
+    /// (`.app` bundles and the like) are revealed, never launched — session paths
+    /// come from agent-written JSONL, so a click must not run whatever they name.
     func openPath(_ path: String) {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
-            return
-        }
-        let url = URL(fileURLWithPath: path)
-        if isDirectory.boolValue {
+        switch PathOpener.action(for: path, isPackage: { NSWorkspace.shared.isFilePackage(atPath: $0) }) {
+        case .some(.open(let url)):
             NSWorkspace.shared.open(url)
-        } else {
+        case .some(.reveal(let url)):
             NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .none:
+            return
         }
     }
 
@@ -209,6 +210,31 @@ final class AgentStore: ObservableObject {
     }
 }
 
+/// Decides what a click on a path does, separate from AppKit so it's testable.
+enum PathOpener {
+    enum Action: Equatable {
+        /// A plain folder: open it in Finder.
+        case open(URL)
+        /// A file or a package directory (e.g. `.app`): select it in Finder.
+        case reveal(URL)
+    }
+
+    /// `nil` for relative or missing paths. Symlinks are resolved first so a
+    /// link to a bundle is treated as the bundle. `isPackage` is
+    /// `NSWorkspace.isFilePackage(atPath:)` in the app.
+    static func action(for path: String, isPackage: (String) -> Bool) -> Action? {
+        guard path.hasPrefix("/") else { return nil }
+        let url = URL(fileURLWithPath: (path as NSString).standardizingPath).resolvingSymlinksInPath()
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
+        let looksLikePackage = isPackage(url.path) || url.pathExtension.lowercased() == "app"
+        if isDirectory.boolValue && !looksLikePackage {
+            return .open(url)
+        }
+        return .reveal(url)
+    }
+}
+
 struct RefreshResult: Sendable {
     let sessions: [SessionSummary]
     let servers: [LocalServer]
@@ -217,8 +243,9 @@ struct RefreshResult: Sendable {
 }
 
 /// Off-main loader that caches parsed sessions by file modification time, so a
-/// refresh only re-parses files that actually changed. Without this, every 2s tick
-/// re-read and JSON-scanned all ~85 session files and pinned a CPU core.
+/// refresh only re-parses files that actually changed. Without this, every tick
+/// (2s in an earlier version) re-read and JSON-scanned all ~85 session files and
+/// pinned a CPU core.
 actor RefreshEngine {
     // `hasAttention` is cached alongside the summary — it's a function of the
     // (immutable, mtime-pinned) event content, so a cache hit doesn't need to

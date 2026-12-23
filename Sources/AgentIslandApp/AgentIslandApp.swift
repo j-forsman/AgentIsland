@@ -4,7 +4,12 @@ import SwiftUI
 
 @main
 struct AgentIslandApp: App {
-    @StateObject private var store = AgentStore()
+    // The one AgentStore is owned by AppDelegate (see there), not a @StateObject
+    // here: reading a @StateObject in App.init, before SwiftUI installs it, gets
+    // a separate instance (SwiftUI warns about exactly this), and the delegate
+    // only held that weakly, with `?? AgentStore()` fallbacks behind it. The
+    // island, Settings and SwiftUI's own copy could end up on different stores,
+    // each with its own timer and network polling.
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
@@ -21,9 +26,6 @@ struct AgentIslandApp: App {
         }
         // Don't let macOS reopen the Settings window after reboot/relaunch.
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
-        // Hand the shared store to the delegate now — there's no MenuBarExtra
-        // .onAppear to do this handoff anymore, so it must happen here.
-        appDelegate.store = store
     }
 
     var body: some Scene {
@@ -40,7 +42,9 @@ struct AgentIslandApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var store: AgentStore?
+    /// The single source of truth, shared by the island and Settings. Created
+    /// on first use (at launch), so --render modes never start one.
+    private lazy var store = AgentStore()
     private var islandController: IslandWindowController?
     private var settingsController: SettingsWindowController?
 
@@ -91,9 +95,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class SettingsWindowController {
     private let window: NSWindow
 
-    init(store: AgentStore?) {
+    init(store: AgentStore) {
         let content = SettingsView()
-            .environmentObject(store ?? AgentStore())
+            .environmentObject(store)
             .frame(width: 520)
 
         window = NSWindow(
@@ -153,9 +157,9 @@ final class IslandWindowController {
     private var trackingTimer: Timer?
     private var isExpanded = false
 
-    init(store: AgentStore?) {
+    init(store: AgentStore) {
         let content = IslandRootView()
-            .environmentObject(store ?? AgentStore())
+            .environmentObject(store)
 
         window = NSPanel(
             contentRect: NSRect(origin: .zero, size: .zero),
@@ -187,7 +191,7 @@ final class IslandWindowController {
         startHoverPolling()
         observeScreenChanges()
         // @Published emits the current value on subscribe, so this also sets the initial state.
-        settingsObserver = store?.$settings
+        settingsObserver = store.$settings
             .map { !$0.codexEnabled }
             .removeDuplicates()
             .sink { [weak self] oneSided in

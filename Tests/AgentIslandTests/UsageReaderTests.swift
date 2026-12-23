@@ -57,17 +57,27 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertEqual(snapshots[0].secondaryResetText, "resets in 5d 5h")
     }
 
-    func testClaudeLoginExpiredShowsLoginHintNotTokens() {
-        var settings = AgentIslandSettings()
-        settings.codexEnabled = false
-        let expired = ClaudeUsageClient.UsageResult(live: nil, rateLimitedUntil: nil, loginExpired: true)
+    func testClaudeLiveWithoutValueFallsBackToStatusLine() throws {
+        // An expired token (no live value, no rate limit) must fall through to
+        // the token-free status line data, not a login error.
+        let temp = try makeTempDirectory()
+        let file = temp.appendingPathComponent("claude-rate-limits.json")
+        try """
+        {"five_hour":{"used_percentage":12,"resets_at":1782960000}}
+        """.write(to: file, atomically: true, encoding: .utf8)
 
-        let snapshots = UsageReader().snapshots(settings: settings, sessions: [], claudeLive: expired)
+        var settings = AgentIslandSettings()
+        settings.claudeStatusLineFile = file.path
+        settings.codexEnabled = false
+        let noLiveValue = ClaudeUsageClient.UsageResult(live: nil, rateLimitedUntil: nil)
+
+        let snapshots = UsageReader().snapshots(
+            settings: settings, sessions: [], now: Date(timeIntervalSince1970: 1782950000), claudeLive: noLiveValue
+        )
 
         XCTAssertEqual(snapshots.count, 1)
-        XCTAssertNil(snapshots[0].usedTokens)
-        XCTAssertEqual(snapshots[0].sourceText, "login expired")
-        XCTAssertEqual(snapshots[0].resetText, "Claude login expired – run claude /login")
+        XCTAssertEqual(snapshots[0].sourceText, "status line")
+        XCTAssertEqual(snapshots[0].usedTokens, 12)
     }
 
     func testCodexRateLimitsProduceUsageSnapshot() throws {

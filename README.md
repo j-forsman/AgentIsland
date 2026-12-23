@@ -13,13 +13,34 @@ on Claude Code and Codex usage limits and sessions.
 
 Builds and launches AgentIsland signed with a real Apple Development identity
 instead of `swift build`'s default ad-hoc signature. This only matters if you
-turn on the optional live Claude usage (see below): it reads and writes the
+turn on the optional live Claude usage (see below): it reads the
 "Claude Code-credentials" Keychain item, and macOS needs a *stable*
 app identity to remember an "Always Allow" grant for it — an ad-hoc signature's
 identifier changes on every rebuild, so without this you'd get a Keychain
 password prompt on every single launch. It uses the first "Apple Development"
 identity in your keychain; set `AGENTISLAND_CODESIGN_IDENTITY` to a hash from
 `security find-identity -v -p codesigning` to pick another.
+
+`run-signed.sh` signs with the hardened runtime, so other code can't be
+loaded into a running AgentIsland through `DYLD_*` variables. That protects
+this app, not the token itself: `swift run` builds and copies built before this
+change aren't hardened, and on many setups Claude Code's Keychain item can
+already be read by any process you run. Check yours with
+`security find-generic-password -s "Claude Code-credentials" -w >/dev/null && echo readable`
+(if it prints `readable` without a prompt, it is).
+
+To have AgentIsland start at login, install a copy first and turn on **Start
+with macOS** from that copy:
+
+```sh
+./run-signed.sh --install   # also copies the app to ~/Applications and launches it from there
+```
+
+Start with macOS refuses to register a build inside this checkout
+(`.build`, DerivedData): launchd would run whatever is at that path at every
+login, and anything with write access to the checkout, such as a coding
+agent, could have replaced it. Settings shows which executable the login item
+runs.
 
 `swift run AgentIsland` / `swift build` still work for quick iteration — with
 live Claude usage on, you'll just eat a Keychain prompt each time the binary
@@ -35,17 +56,25 @@ Right-click it for Refresh / Settings / Quit.
 Claude Code hands its status line command your plan's 5-hour and weekly usage
 (Pro/Max). `claude-statusline.sh` saves just that part to
 `~/.agentisland/claude-rate-limits.json`, which AgentIsland reads — no login
-token involved. Add it to `~/.claude/settings.json`:
+token involved. Install a copy outside this repository (Claude Code runs the
+status line on every refresh, so it shouldn't point into a working tree that
+you or your agents edit; copy it again after updating AgentIsland):
+
+```sh
+mkdir -p -m 700 ~/.agentisland && cp claude-statusline.sh ~/.agentisland/
+```
+
+Then add it to `~/.claude/settings.json`:
 
 ```json
-"statusLine": { "type": "command", "command": "/path/to/AgentIsland/claude-statusline.sh" }
+"statusLine": { "type": "command", "command": "~/.agentisland/claude-statusline.sh" }
 ```
 
 Already have a status line? Pass its command as an argument and the script
 hands the same input on to it, so it keeps working:
 
 ```json
-"statusLine": { "type": "command", "command": "/path/to/AgentIsland/claude-statusline.sh 'your-existing-command'" }
+"statusLine": { "type": "command", "command": "~/.agentisland/claude-statusline.sh 'your-existing-command'" }
 ```
 
 The numbers update whenever Claude Code gets a response, so they can lag usage
@@ -95,11 +124,13 @@ The network calls:
   Settings. Calls Anthropic's `api/oauth/usage` with the OAuth token Claude
   Code already stores in your Keychain (`Claude Code-credentials`). That token
   is your full Claude Code login, not a usage-only key, so only turn this on if
-  you're comfortable giving AgentIsland Keychain access to it. If the token is
-  expired, AgentIsland refreshes it the same way Claude Code does and writes
-  the refreshed token back to the Keychain, so your Claude Code login stays
-  valid. See `ClaudeUsageClient.swift`. To revoke access later, remove
-  AgentIsland from the item's Access Control tab in Keychain Access.
+  you're comfortable giving AgentIsland Keychain access to it. AgentIsland
+  only ever reads the item: it never refreshes the token or writes anything
+  back, so it can't break or change your Claude Code login. Once the stored
+  token expires, live numbers pause until Claude Code next refreshes it (the
+  next time you use Claude Code). See `ClaudeUsageClient.swift`. To revoke
+  access later, remove AgentIsland from the item's Access Control tab in
+  Keychain Access.
 - **Codex** — calls `chatgpt.com/backend-api/wham/usage` with the token the
   Codex CLI stores in `~/.codex/auth.json` (read only, never written). See
   `CodexUsageClient.swift`.
@@ -112,7 +143,7 @@ network call.
 AgentIsland is an unofficial hobby project, not affiliated with or endorsed by
 Anthropic or OpenAI. The Codex fetch and the optional live Claude fetch use
 **undocumented internal endpoints** and reuse the official CLIs' own login
-tokens (including Claude Code's OAuth client ID). They can change or break
+tokens. They can change or break
 without notice, and using them may not be permitted under your plan's terms of
 service — check Anthropic's and OpenAI's terms yourself and use it at your own
 risk. The default Claude source, the status line, is Claude Code's documented
